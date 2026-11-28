@@ -58,6 +58,41 @@ IW_LIST_RTL8814AU = """Wiphy phy2
 """
 
 
+IW_DEV_OTHER_DEVICE = """phy#7
+\tInterface mlan0
+\t\tifindex 41
+\t\ttype managed
+phy#0
+\tInterface wlan0
+\t\tifindex 28
+\t\ttype managed
+"""
+
+IW_LIST_MONITOR_OTHER = """Wiphy phy7
+\twiphy index: 7
+\tSupported interface modes:
+\t\t * managed
+\t\t * monitor
+\tBand 1:
+\t\tFrequencies:
+\t\t\t* 2412.0 MHz [1] (20.0 dBm)
+\tSupported commands:
+\t\t * frame
+"""
+
+IW_LIST_MONITOR_STA = """Wiphy phy0
+\twiphy index: 0
+\tSupported interface modes:
+\t\t * managed
+\t\t * monitor
+\tBand 1:
+\t\tFrequencies:
+\t\t\t* 2412.0 MHz [1] (20.0 dBm)
+\tSupported commands:
+\t\t * frame
+"""
+
+
 def _run_with(dev_output: str, list_output: str):
     def fake_run(argv: list[str]) -> str:
         if argv == ["/usr/sbin/iw", "dev"]:
@@ -126,6 +161,59 @@ def test_detect_iface_ignores_sta_only_phy(monkeypatch) -> None:
     monkeypatch.setattr(radio, "_run", _run_with(IW_DEV, IW_LIST_STA))
     with pytest.raises(radio.UnsupportedInterfaceError):
         radio.detect_iface()
+
+
+def test_detect_iface_selects_unfamiliar_interface_name(monkeypatch) -> None:
+    from atwa_nh import radio
+
+    monkeypatch.setattr(radio, "_run", _run_with(IW_DEV_OTHER_DEVICE, IW_LIST_MONITOR_OTHER))
+    cap = radio.detect_iface()
+    assert cap.iface == "mlan0"
+    assert cap.phy == "phy7"
+
+
+def test_default_denies_sta_even_when_monitor_capable(monkeypatch) -> None:
+    from atwa_nh import radio
+
+    monkeypatch.setattr(radio, "_run", _run_with(IW_DEV_OTHER_DEVICE, IW_LIST_MONITOR_STA))
+    with pytest.raises(radio.UnsupportedInterfaceError):
+        radio.detect_iface("wlan0")
+
+
+def test_allow_sta_override_selects_monitor_capable_sta(monkeypatch) -> None:
+    from atwa_nh import radio
+
+    monkeypatch.setattr(radio, "_run", _run_with(IW_DEV_OTHER_DEVICE, IW_LIST_MONITOR_STA))
+    cap = radio.detect_iface("wlan0", allow_sta=True)
+    assert cap.iface == "wlan0"
+    assert "monitor" in cap.modes
+
+
+def test_allow_sta_override_still_requires_monitor_capability(monkeypatch) -> None:
+    from atwa_nh import radio
+
+    monkeypatch.setattr(radio, "_run", _run_with(IW_DEV, IW_LIST_STA))
+    with pytest.raises(radio.UnsupportedInterfaceError):
+        radio.detect_iface("wlan0", allow_sta=True)
+
+
+def test_resolve_capability_forwards_allow_sta(monkeypatch) -> None:
+    import argparse
+
+    from atwa_nh import radio
+    from atwa_nh.commands import _common
+
+    seen: dict[str, object] = {}
+
+    def fake_detect(preferred=None, allow_sta=False):
+        seen["preferred"] = preferred
+        seen["allow_sta"] = allow_sta
+        return radio.Capability("wlan0", "phy0", {"monitor"}, {2}, True)
+
+    monkeypatch.setattr(radio, "detect_iface", fake_detect)
+    args = argparse.Namespace(iface="wlan0", allow_sta=True)
+    _common.resolve_capability(args)
+    assert seen == {"preferred": "wlan0", "allow_sta": True}
 
 
 def test_detect_iface_reports_missing_dependencies(monkeypatch, tmp_path: Path) -> None:

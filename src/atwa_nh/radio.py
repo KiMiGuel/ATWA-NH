@@ -114,7 +114,13 @@ def _capability(
     return Capability(iface, phy, modes, bands, "frame" in commands, current_mode)
 
 
-def detect_iface(preferred: str | None = None) -> Capability:
+def detect_iface(preferred: str | None = None, allow_sta: bool = False) -> Capability:
+    """Detect a monitor-capable interface.
+
+    The conventional Android STA name is protected by default. Other devices
+    may name their STA interface differently, so capability is the real gate:
+    an interface is usable only when its PHY supports monitor mode.
+    """
     missing = check_deps()
     if missing:
         raise MissingDependenciesError("missing required binaries: " + ", ".join(missing))
@@ -125,15 +131,15 @@ def detect_iface(preferred: str | None = None) -> Capability:
     wiphys = _parse_wiphys(_run([IW, "list"]))
 
     if preferred is not None:
-        if preferred == ANDROID_STA_IFACE:
-            raise UnsupportedInterfaceError(f"{preferred} is the Android STA interface")
+        if preferred == ANDROID_STA_IFACE and not allow_sta:
+            raise UnsupportedInterfaceError(f"{preferred} is the protected STA interface")
         phy = mapping.get(preferred)
         if phy is None or "monitor" not in wiphys.get(phy, {}).get("modes", set()):
             raise UnsupportedInterfaceError(f"{preferred} is not monitor-capable")
         return _capability(preferred, phy, wiphys[phy], modes.get(preferred, "unknown"))
 
     for iface in sorted(mapping):
-        if iface == ANDROID_STA_IFACE:
+        if iface == ANDROID_STA_IFACE and not allow_sta:
             continue
         phy = mapping[iface]
         info = wiphys.get(phy)

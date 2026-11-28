@@ -58,6 +58,27 @@ def test_iface_flag_on_every_on_air_command() -> None:
         assert args.iface == "wlan7"
 
 
+def test_allow_sta_flag_on_every_command() -> None:
+    from atwa_nh.cli import COMMANDS, build_parser
+
+    extra = {
+        "deauth": ["--bssid", "aa:bb:cc:dd:ee:ff", "--client", "11:22:33:44:55:66"],
+        "verify-capture": ["--file", "capture.pcap"],
+    }
+    for name in COMMANDS:
+        args = build_parser().parse_args([name, "--allow-sta", *extra.get(name, [])])
+        assert args.allow_sta is True
+
+
+def test_allow_sta_flag_is_forwarded(monkeypatch) -> None:
+    from atwa_nh import cli
+
+    seen = {}
+    monkeypatch.setattr(cli, "_dispatch", lambda args: seen.update(allow_sta=args.allow_sta) or 0)
+    assert cli.main(["scan", "--allow-sta"]) == 0
+    assert seen["allow_sta"] is True
+
+
 def test_command_specific_arguments() -> None:
     from atwa_nh.cli import build_parser
 

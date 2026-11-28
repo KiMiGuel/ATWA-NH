@@ -4,8 +4,10 @@ ATWA-NH is a CLI-only tool. There is no GUI and no password cracker. It runs in
 the ARM64 Kali chroot from NetHunter Terminal or from a Custom Command.
 
 > [!IMPORTANT]
-> Android Wi-Fi (`wlan0`) and the vendor `wpa_supplicant` are never touched.
-> No `airmon-ng check kill`, no `svc wifi disable`, no global regdomain change.
+> By default ATWA-NH refuses the conventional Android STA interface (`wlan0`)
+> and does not run `airmon-ng check kill`, `svc wifi disable`, or change the
+> global regulatory domain. `--allow-sta` is an explicit opt-out; the interface
+> must still support monitor mode.
 
 ## 1. Install
 
@@ -35,9 +37,11 @@ The installer copies `atwa_nh` into the chroot's site-packages. It needs
 iw dev
 ```
 
-Use a monitor-capable USB adapter — never `wlan0`. The reference adapter is
-AR9271; MT7610U is validated dual-band. ATWA-NH rejects the Android STA
-interface even if you pass it with `--iface`.
+Use a monitor-capable USB adapter. The reference adapter is AR9271; MT7610U is
+validated dual-band. Interface names differ between devices, so ATWA-NH selects
+by the PHY's monitor capability rather than by name. The conventional STA name
+is protected by default; pass `--allow-sta` only if you have confirmed that
+interface supports monitor mode and accept the disruption to Android Wi-Fi.
 
 ## 3. Run from the terminal
 

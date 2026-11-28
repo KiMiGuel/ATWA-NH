@@ -18,9 +18,10 @@ Terminal, uses a detected monitor-capable USB adapter, and leaves Android Wi-Fi
 No GUI. No password cracking. No vendored x86 binaries.
 
 > [!WARNING]
-> ATWA-NH never touches `wlan0`, never runs `airmon-ng check kill` or
-> `svc wifi disable`, and never changes the global regulatory domain. Mobile
-> data and Android Wi-Fi stay connected while you work.
+> By default ATWA-NH refuses the conventional Android STA interface (`wlan0`)
+> and does not run `airmon-ng check kill`, `svc wifi disable`, or change the
+> global regulatory domain. `--allow-sta` overrides that protection, but the
+> interface must still support monitor mode.
 
 ## Quick start
 
@@ -83,9 +84,12 @@ Replace `wlan1` with the adapter reported by the capability probe. See
 | `deauth` | Inject deauthentication frames | `--iface`, `--bssid`, `--client`, `--count` |
 | `verify-capture` | Check a capture for EAPOL traffic | `--iface`, `--file` |
 
-Every on-air command accepts `--iface`; the capability probe rejects the
-Android STA interface. `scan` and `wps-recon` use `iw dev <iface> scan`
-automatically when the adapter is in managed mode, and `--managed` forces it.
+Every on-air command accepts `--iface` and `--allow-sta`. Interface names vary
+between devices, so selection is based on the PHY's monitor capability, not a
+hardcoded name. The conventional STA name is protected by default;
+`--allow-sta` opts out deliberately. `scan` and `wps-recon` use
+`iw dev <iface> scan` automatically when the adapter is in managed mode, and
+`--managed` forces it.
 
 > [!NOTE]
 > `deauth` reports `verified=False` until delivery is confirmed by ACK counters,
