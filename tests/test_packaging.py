@@ -22,6 +22,12 @@ def test_install_script_excludes_removed_tools() -> None:
     assert "airmon-ng" not in code
 
 
+def test_console_script_is_declared() -> None:
+    text = (ROOT / "pyproject.toml").read_text()
+    assert "[project.scripts]" in text
+    assert 'atwa-nh = "atwa_nh.cli:main"' in text
+
+
 def test_dependencies_are_minimal() -> None:
     text = (ROOT / "pyproject.toml").read_text()
     for unused in ("dpkt", "cryptography", "pycryptodome"):

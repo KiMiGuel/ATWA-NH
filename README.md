@@ -25,20 +25,43 @@ package from inside the chroot after `scapy` is available.
 
 ## Install
 
-Inside the Kali chroot:
+From PyPI (needs `scapy`, pulled automatically):
 
 ```sh
+python3 -m pip install atwa-nh
+atwa-nh --help
+```
+
+From source inside the Kali chroot (no pip required):
+
+```sh
+git clone https://github.com/KiMiGuel/ATWA-NH.git
+cd ATWA-NH
 sh install.sh
 ```
 
-See [docs/nethunter.md](docs/nethunter.md) for the NetHunter Custom Command
-line, e.g.:
+The source installer copies `atwa_nh` into the chroot's site-packages and must
+run where `scapy` is already available. It writes nothing to `/system`.
+
+## Run
+
+Open the numbered menu by running the command with no arguments, or run a
+single command directly:
+
+```sh
+atwa-nh
+atwa-nh scan --iface wlan1
+```
+
+For a NetHunter **Custom Command**, use the absolute module path — the app does
+not inherit the chroot's `PATH`:
 
 ```sh
 /usr/bin/python3 -m atwa_nh scan --iface wlan1
 ```
 
-Substitute the detected adapter name for `wlan1`.
+Substitute the detected adapter name for `wlan1`. See
+[docs/nethunter.md](docs/nethunter.md) for the full steps.
 
 ## Tests
 

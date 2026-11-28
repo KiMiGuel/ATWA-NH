@@ -5,28 +5,41 @@ session. There is no GUI and no password cracker in this port.
 
 ## Install inside the chroot
 
+From PyPI (`scapy` is installed automatically as a dependency):
+
 ```sh
-cd /root/atwa-nh
+python3 -m pip install atwa-nh
+atwa-nh --help
+```
+
+This creates the `atwa-nh` command in the chroot. If you prefer source, clone
+the repo and run the local installer:
+
+```sh
+git clone https://github.com/KiMiGuel/ATWA-NH.git
+cd ATWA-NH
 sh install.sh
 ```
 
 The script copies `atwa_nh` into the chroot's Python site-packages. It does
 not write to `/system`, does not create executables on `/sdcard`, and does not
-run `apt` or `sudo`.
+run `apt` or `sudo`. `scapy` must already be installed for the source path.
 
 ## Interactive menu
 
-Run `atwa_nh` with no arguments from NetHunter Terminal to open the numbered
+Run `atwa-nh` with no arguments from NetHunter Terminal to open the numbered
 menu (requires a TTY):
 
 ```sh
-/usr/bin/python3 -m atwa_nh
+atwa-nh
 ```
+
+If you installed from source, use `/usr/bin/python3 -m atwa_nh` instead.
 
 The menu lists the seven on-air commands plus `0) Exit`, prompts only for the
 values each command needs, and reuses the existing command handlers. It uses
 ATWA-NG's electric-blue-on-black palette; `NO_COLOR` or piped output disables
-escape codes. Scripted calls keep the normal `atwa_nh <command> ...` form.
+escape codes. Scripted calls keep the normal `atwa-nh <command> ...` form.
 
 ## Custom Command
 
