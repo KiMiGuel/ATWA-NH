@@ -68,3 +68,18 @@ def test_deauth_sends_frames_on_selected_adapter(monkeypatch) -> None:
     assert all(iface == "wlan1" for iface, _ in sent)
     assert sent[0][1][0] == 0xC0
     assert b"\x11\x22\x33\x44\x55\x66" in sent[0][1]
+
+
+def test_deauth_handler_forwards_to_capture_api(monkeypatch) -> None:
+    from atwa_nh.cli import build_parser
+    from atwa_nh.commands import active as command
+
+    cap = _cap(True)
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(command, "resolve_capability", lambda args: cap)
+    monkeypatch.setattr(command, "send_deauth", lambda *args: seen.setdefault("args", args))
+    args = build_parser().parse_args(
+        ["deauth", "--bssid", "aa:bb:cc:dd:ee:ff", "--client", "11:22:33:44:55:66", "--count", "2"]
+    )
+    assert command.deauth(args) == 0
+    assert seen["args"][1:] == ("aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66", 2)
