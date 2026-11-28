@@ -23,6 +23,11 @@ def build_parser() -> argparse.ArgumentParser:
     for name, (_, help_text) in COMMANDS.items():
         sub = subparsers.add_parser(name, help=help_text)
         sub.add_argument("--iface", default=None, help="monitor-capable interface")
+        sub.add_argument(
+            "--allow-sta",
+            action="store_true",
+            help="allow the protected STA interface (use only if it supports monitor mode)",
+        )
         if name == "deauth":
             sub.add_argument("--bssid", required=True)
             sub.add_argument("--client", required=True)
