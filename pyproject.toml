@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "atwa-nh"
+version = "0.1.0"
+description = "Lightweight CLI-only WiFi test suite for Kali NetHunter"
+requires-python = ">=3.10"
+dependencies = [
+  "scapy>=2.5",
+  "dpkt>=1.9.8",
+  "cryptography>=42",
+  "pycryptodome>=3.20",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
