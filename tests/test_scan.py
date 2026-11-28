@@ -94,3 +94,30 @@ def test_wps_recon_filters_wps_enabled() -> None:
     enabled = AccessPoint(bssid="aa:bb:cc:dd:ee:01", wps="enabled")
     plain = AccessPoint(bssid="aa:bb:cc:dd:ee:02")
     assert wps_recon([enabled, plain]) == [enabled]
+
+
+def test_scan_command_accepts_managed_flag() -> None:
+    from atwa_nh.cli import build_parser
+
+    assert build_parser().parse_args(["scan", "--managed"]).managed is True
+
+
+def test_scan_handler_uses_managed_scan_when_requested(monkeypatch) -> None:
+    from atwa_nh.cli import build_parser
+    from atwa_nh.commands import scan as command
+    from atwa_nh.models import AccessPoint
+    from atwa_nh.radio import Capability
+
+    cap = Capability("wlan1", "phy1", {"monitor"}, {2}, True)
+    monkeypatch.setattr(command, "resolve_capability", lambda args: cap)
+    monkeypatch.setattr(
+        command,
+        "scan_managed",
+        lambda iface: [AccessPoint(bssid="aa:bb:cc:dd:ee:01", ssid="ManagedAP")],
+    )
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("monitor scan should not run with --managed")
+
+    monkeypatch.setattr(command, "scan_monitor", unexpected)
+    assert command.main(build_parser().parse_args(["scan", "--managed"])) == 0
