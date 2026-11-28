@@ -1,3 +1,5 @@
+import struct
+
 IW_SCAN_OUTPUT = """BSS 6e:1f:20:75:bb:7b(on wlan0)
 \tfreq: 2412
 \tsignal: -54.00 dBm
@@ -58,6 +60,18 @@ def test_parse_beacon_extracts_ssid_channel_and_wps() -> None:
     assert ap.channel == 6
     assert ap.security == "WPA2"
     assert ap.wps == "enabled"
+
+
+def test_parse_beacon_prefers_radiotap_channel_and_signal() -> None:
+    from atwa_nh.scan import parse_beacon
+
+    payload = struct.pack("<B", 0x00) + b"\x00" + struct.pack("<HH", 5180, 0) + struct.pack("<b", -42)
+    words = struct.pack("<I", 0x2A)
+    radiotap = struct.pack("<BBH", 0, 0, 4 + len(words) + len(payload)) + words + payload
+    ap = parse_beacon(radiotap + beacon_bytes(channel=6))
+    assert ap is not None
+    assert ap.channel == 36
+    assert ap.signal == -42
 
 
 def test_scan_monitor_feeds_frames_through_sniffer(monkeypatch) -> None:

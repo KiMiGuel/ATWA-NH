@@ -75,7 +75,7 @@ def test_deauth_sends_frames_on_selected_adapter(monkeypatch) -> None:
     assert frame[24:26] == b"\x03\x00"  # reason: disassociation due to inactivity
 
 
-def test_capture_strips_radiotap_before_writing(monkeypatch, tmp_path: Path) -> None:
+def test_capture_retains_radiotap_before_writing(monkeypatch, tmp_path: Path) -> None:
     from atwa_nh import capture
 
     radiotap = b"\x00\x00\x08\x00\x00\x00\x00\x00"
@@ -87,19 +87,39 @@ def test_capture_strips_radiotap_before_writing(monkeypatch, tmp_path: Path) -> 
     monkeypatch.setattr(capture, "resolve_outdir", lambda: tmp_path)
     path = capture.capture_handshake(_cap(True), 0.1)
     data = path.read_bytes()
-    assert data[24 + 16 : 24 + 16 + 2] == EAPOL[:2]
+    assert data[24 + 16 : 24 + 16 + len(radiotap)] == radiotap
+    assert data[24 + 16 + len(radiotap) : 24 + 16 + len(radiotap) + 2] == EAPOL[:2]
 
 
-def test_deauth_handler_forwards_to_capture_api(monkeypatch) -> None:
+def test_deauth_returns_fail_closed_result(monkeypatch) -> None:
+    from atwa_nh import capture
+
+    sent: list[bytes] = []
+    monkeypatch.setattr(capture, "_send_frame", lambda iface, frame: sent.append(frame))
+    result = capture.deauth(_cap(True), "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66")
+    assert result.sent == 1
+    assert result.verified is False
+    assert "unverified" in result.evidence.lower()
+
+
+def test_deauth_handler_forwards_to_capture_api(monkeypatch, capsys) -> None:
     from atwa_nh.cli import build_parser
     from atwa_nh.commands import active as command
+    from atwa_nh.models import InjectionResult
 
     cap = _cap(True)
     seen: dict[str, object] = {}
+    result = InjectionResult(sent=2, verified=False, evidence="unverified: syscall acceptance only")
     monkeypatch.setattr(command, "resolve_capability", lambda args: cap)
-    monkeypatch.setattr(command, "send_deauth", lambda *args: seen.setdefault("args", args))
+    def fake_send(*args):
+        seen["args"] = args
+        return result
+
+    monkeypatch.setattr(command, "send_deauth", fake_send)
     args = build_parser().parse_args(
         ["deauth", "--bssid", "aa:bb:cc:dd:ee:ff", "--client", "11:22:33:44:55:66", "--count", "2"]
     )
     assert command.deauth(args) == 0
     assert seen["args"][1:] == ("aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66", 2)
+    output = capsys.readouterr().out.lower()
+    assert "unverified" in output

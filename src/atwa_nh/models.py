@@ -22,3 +22,13 @@ class AccessPoint:
 @dataclass
 class ScanResult:
     aps: dict[str, AccessPoint] = field(default_factory=dict)
+
+
+@dataclass(slots=True, frozen=True)
+class InjectionResult:
+    sent: int
+    verified: bool = False
+    evidence: str = (
+        "unverified: kernel accepted frame(s); no ACK, TX-status, "
+        "or second-sniffer corroboration"
+    )

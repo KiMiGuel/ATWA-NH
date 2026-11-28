@@ -5,6 +5,7 @@ import time
 
 from .models import AccessPoint
 from .radio import Capability, IW
+from .radiotap import parse_radiotap
 
 
 def _run_iw(iface: str) -> subprocess.CompletedProcess[str]:
@@ -105,15 +106,13 @@ def scan_managed(iface: str) -> list[AccessPoint]:
 
 
 def _strip_radiotap(raw: bytes) -> bytes:
-    if len(raw) >= 4 and raw[0] == 0 and raw[1] == 0:
-        length = int.from_bytes(raw[2:4], "little")
-        if 4 <= length <= len(raw):
-            return raw[length:]
-    return raw
+    info = parse_radiotap(raw)
+    return raw[info.length :] if info is not None else raw
 
 
 def parse_beacon(raw: bytes) -> AccessPoint | None:
-    frame = _strip_radiotap(raw)
+    info = parse_radiotap(raw)
+    frame = raw[info.length :] if info is not None else raw
     if len(frame) < 36 or frame[0] & 0x0C != 0 or (frame[0] >> 4) & 0x0F not in (0x08, 0x05):
         return None
     bssid = ":".join(f"{byte:02x}" for byte in frame[10:16])
@@ -122,6 +121,11 @@ def parse_beacon(raw: bytes) -> AccessPoint | None:
 
     ssid: str | None = None
     channel: int | None = None
+    signal: int | None = None
+    if info is not None:
+        if info.channel is not None:
+            channel = _freq_to_channel(info.channel) or info.channel
+        signal = info.signal
     wps: str | None = None
     rsn = wpa = False
     offset = 36
@@ -130,7 +134,7 @@ def parse_beacon(raw: bytes) -> AccessPoint | None:
         value = frame[offset + 2 : offset + 2 + ie_len]
         if ie_id == 0:
             ssid = value.decode("utf-8", "replace") if value else None
-        elif ie_id == 3 and value:
+        elif ie_id == 3 and value and channel is None:
             channel = value[0]
         elif ie_id == 4:
             wps = "enabled"
@@ -147,6 +151,7 @@ def parse_beacon(raw: bytes) -> AccessPoint | None:
         ssid=ssid,
         channel=channel,
         security=security,
+        signal=signal,
         wps=wps,
         beacon_count=1,
         first_seen=now,
