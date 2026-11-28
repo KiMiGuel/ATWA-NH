@@ -1,0 +1,34 @@
+from __future__ import annotations
+
+import argparse
+import importlib
+
+COMMANDS: dict[str, tuple[str, str]] = {
+    "scan": ("atwa_nh.commands.scan:main", "Scan access points"),
+    "wps-recon": ("atwa_nh.commands.recon:wps_recon", "WPS reconnaissance"),
+    "eapol-hunt": ("atwa_nh.commands.recon:eapol_hunt", "Hunt EAPOL frames"),
+    "handshake": ("atwa_nh.commands.capture:handshake", "Capture a 4-way handshake"),
+    "pmkid": ("atwa_nh.commands.capture:pmkid", "Capture PMKIDs"),
+    "deauth": ("atwa_nh.commands.active:deauth", "Deauthenticate a station"),
+    "verify-capture": ("atwa_nh.commands.capture:verify", "Verify a capture file"),
+}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="atwa-nh")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    for name, (_, help_text) in COMMANDS.items():
+        sub = subparsers.add_parser(name, help=help_text)
+        sub.add_argument("--iface", default=None, help="monitor-capable interface")
+    return parser
+
+
+def _dispatch(args: argparse.Namespace) -> int:
+    target = COMMANDS[args.command][0]
+    module_name, attribute = target.split(":")
+    handler = getattr(importlib.import_module(module_name), attribute)
+    return int(handler(args))
+
+
+def main(argv: list[str] | None = None) -> int:
+    return _dispatch(build_parser().parse_args(argv))
