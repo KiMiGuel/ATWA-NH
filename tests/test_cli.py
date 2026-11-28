@@ -1,3 +1,4 @@
+import runpy
 import sys
 
 import pytest
@@ -76,3 +77,14 @@ def test_cli_import_does_not_load_command_modules() -> None:
     import atwa_nh.cli  # noqa: F401
 
     assert "atwa_nh.commands.scan" not in sys.modules
+
+
+def test_module_entrypoint_invokes_cli_main(monkeypatch) -> None:
+    from atwa_nh import cli
+
+    called: list[object] = []
+    monkeypatch.setattr(cli, "main", lambda argv=None: called.append(argv) or 0)
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_module("atwa_nh", run_name="__main__")
+    assert exc.value.code == 0
+    assert called == [None]
