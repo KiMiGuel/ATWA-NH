@@ -48,9 +48,28 @@ def test_iface_flag_accepted_and_forwarded(monkeypatch) -> None:
 def test_iface_flag_on_every_on_air_command() -> None:
     from atwa_nh.cli import COMMANDS, build_parser
 
+    extra = {
+        "deauth": ["--bssid", "aa:bb:cc:dd:ee:ff", "--client", "11:22:33:44:55:66"],
+        "verify-capture": ["--file", "capture.pcap"],
+    }
     for name in COMMANDS:
-        args = build_parser().parse_args([name, "--iface", "wlan7"])
+        args = build_parser().parse_args([name, "--iface", "wlan7", *extra.get(name, [])])
         assert args.iface == "wlan7"
+
+
+def test_command_specific_arguments() -> None:
+    from atwa_nh.cli import build_parser
+
+    parser = build_parser()
+    deauth = parser.parse_args(
+        ["deauth", "--bssid", "aa:bb:cc:dd:ee:ff", "--client", "11:22:33:44:55:66", "--count", "2"]
+    )
+    assert deauth.bssid == "aa:bb:cc:dd:ee:ff"
+    assert deauth.count == 2
+    scan = parser.parse_args(["scan", "--duration", "3"])
+    assert scan.duration == 3.0
+    verify = parser.parse_args(["verify-capture", "--file", "cap.pcap"])
+    assert verify.file == "cap.pcap"
 
 
 def test_cli_import_does_not_load_command_modules() -> None:

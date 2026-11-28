@@ -1,0 +1,69 @@
+from pathlib import Path
+
+import pytest
+
+EAPOL = b"\x00\x11\x22\x33\x44\x55" + b"\x88\x8e" + b"\x01\x00\x00\x00"
+
+
+def _cap(can_inject: bool):
+    from atwa_nh.radio import Capability
+
+    return Capability("wlan1", "phy1", {"monitor"}, {2}, can_inject)
+
+
+def test_capture_handshake_writes_under_resolved_outdir(monkeypatch, tmp_path: Path) -> None:
+    from atwa_nh import capture
+
+    monkeypatch.setattr(capture, "_sniff_frames", lambda iface, on_frame, duration: on_frame(EAPOL))
+    monkeypatch.setattr(capture, "resolve_outdir", lambda: tmp_path)
+    path = capture.capture_handshake(_cap(True), 0.1)
+    assert path.parent == tmp_path
+    assert path.exists()
+    assert path.suffix == ".pcap"
+
+
+def test_capture_pmkid_writes_under_resolved_outdir(monkeypatch, tmp_path: Path) -> None:
+    from atwa_nh import capture
+
+    monkeypatch.setattr(capture, "_sniff_frames", lambda iface, on_frame, duration: on_frame(EAPOL))
+    monkeypatch.setattr(capture, "resolve_outdir", lambda: tmp_path)
+    assert capture.capture_pmkid(_cap(True), 0.1).parent == tmp_path
+
+
+def test_verify_capture_rejects_truncated_eapol(tmp_path: Path) -> None:
+    from atwa_nh.capture import verify_capture
+
+    bad = tmp_path / "bad.pcap"
+    bad.write_bytes(b"\x88\x8e")
+    assert verify_capture(bad) is False
+
+
+def test_verify_capture_accepts_written_capture(monkeypatch, tmp_path: Path) -> None:
+    from atwa_nh import capture
+
+    monkeypatch.setattr(capture, "_sniff_frames", lambda iface, on_frame, duration: on_frame(EAPOL))
+    monkeypatch.setattr(capture, "resolve_outdir", lambda: tmp_path)
+    path = capture.capture_handshake(_cap(True), 0.1)
+    assert capture.verify_capture(path) is True
+
+
+def test_deauth_raises_when_injection_unsupported(monkeypatch) -> None:
+    from atwa_nh import capture
+
+    sent = []
+    monkeypatch.setattr(capture, "_send_frame", lambda iface, frame: sent.append(frame))
+    with pytest.raises(capture.InjectionUnsupportedError):
+        capture.deauth(_cap(False), "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66")
+    assert sent == []
+
+
+def test_deauth_sends_frames_on_selected_adapter(monkeypatch) -> None:
+    from atwa_nh import capture
+
+    sent = []
+    monkeypatch.setattr(capture, "_send_frame", lambda iface, frame: sent.append((iface, frame)))
+    capture.deauth(_cap(True), "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66", count=2)
+    assert len(sent) == 2
+    assert all(iface == "wlan1" for iface, _ in sent)
+    assert sent[0][1][0] == 0xC0
+    assert b"\x11\x22\x33\x44\x55\x66" in sent[0][1]
