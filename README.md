@@ -1,6 +1,6 @@
-# ATWA-NH
+# ATWA-NH — ATWA-NG for NetHunter
 
-A lightweight, CLI-only WiFi test suite for Kali NetHunter. It runs inside the
+A lightweight, CLI-only port of ATWA-NG for Kali NetHunter. It runs inside the
 ARM64 Kali chroot from NetHunter Terminal, uses a detected monitor-capable USB
 adapter, and leaves Android Wi-Fi (`wlan0`) and its vendor supplicant untouched.
 
@@ -51,7 +51,8 @@ it is not needed inside the clean chroot.
 
 ## Provenance
 
-`scan_managed` was adapted from ATWA-NG @
+ATWA-NH is a separate, reduced port of ATWA-NG — no GUI, no cracker, no
+desktop dependencies. `scan_managed` was adapted from ATWA-NG @
 `31acd35b4269bdb08c3bf7e463a54c2be438a0f5`; the beacon/EAPOL parsing here is a
 deliberately minimal local implementation, vendored as a pinned snapshot. No
 shared-library refactor with ATWA-NG is planned yet.
