@@ -6,5 +6,7 @@ __pycache__/
 .worktrees/
 graphify-out/
 dist/
+build/
+*.egg-info/
 reports/
 research_notes/
