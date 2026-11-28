@@ -66,8 +66,28 @@ def test_deauth_sends_frames_on_selected_adapter(monkeypatch) -> None:
     capture.deauth(_cap(True), "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66", count=2)
     assert len(sent) == 2
     assert all(iface == "wlan1" for iface, _ in sent)
-    assert sent[0][1][0] == 0xC0
-    assert b"\x11\x22\x33\x44\x55\x66" in sent[0][1]
+    frame = sent[0][1]
+    assert len(frame) == 26
+    assert frame[:2] == b"\xc0\x00"
+    assert frame[4:10] == b"\x11\x22\x33\x44\x55\x66"  # Addr1 = client/broadcast
+    assert frame[10:16] == b"\xaa\xbb\xcc\xdd\xee\xff"  # Addr2 = AP BSSID
+    assert frame[16:22] == b"\xaa\xbb\xcc\xdd\xee\xff"  # Addr3 = AP BSSID
+    assert frame[24:26] == b"\x03\x00"  # reason: disassociation due to inactivity
+
+
+def test_capture_strips_radiotap_before_writing(monkeypatch, tmp_path: Path) -> None:
+    from atwa_nh import capture
+
+    radiotap = b"\x00\x00\x08\x00\x00\x00\x00\x00"
+    monkeypatch.setattr(
+        capture,
+        "_sniff_frames",
+        lambda iface, on_frame, duration: on_frame(radiotap + EAPOL),
+    )
+    monkeypatch.setattr(capture, "resolve_outdir", lambda: tmp_path)
+    path = capture.capture_handshake(_cap(True), 0.1)
+    data = path.read_bytes()
+    assert data[24 + 16 : 24 + 16 + 2] == EAPOL[:2]
 
 
 def test_deauth_handler_forwards_to_capture_api(monkeypatch) -> None:

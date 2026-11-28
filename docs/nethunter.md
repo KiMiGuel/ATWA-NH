@@ -23,7 +23,10 @@ In the NetHunter app, add a **Custom Command** with this line:
 ```
 
 Substitute `wlan1` with the adapter reported by the runtime capability probe.
-The tool refuses to use `wlan0` (the Android STA interface).
+The tool refuses to use `wlan0` (the Android STA interface). If the adapter is
+currently in managed mode, the scan uses `iw dev <iface> scan` automatically;
+`--managed` forces that path explicitly. `scapy` must be installed in the
+chroot before running the installer (it is required for monitor/capture work).
 
 Other on-air commands:
 

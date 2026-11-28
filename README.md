@@ -16,7 +16,10 @@ No GUI. No password cracking. No vendored x86 binaries.
 - `verify-capture` — check a capture file for EAPOL traffic
 
 Every on-air command accepts `--iface`; the default capability probe rejects
-the Android STA interface.
+the Android STA interface. `scan` and `wps-recon` auto-select the managed
+`iw dev <iface> scan` path when the adapter is currently in managed mode,
+and `--managed` forces it. `scapy` is the only runtime dependency; install the
+package from inside the chroot after `scapy` is available.
 
 ## Install
 

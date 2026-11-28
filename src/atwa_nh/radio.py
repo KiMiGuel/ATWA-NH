@@ -26,6 +26,7 @@ class Capability:
     modes: set[str]
     bands: set[int]
     can_inject: bool
+    current_mode: str = "unknown"
 
 
 def _run(argv: list[str]) -> str:
@@ -33,17 +34,32 @@ def _run(argv: list[str]) -> str:
     return result.stdout
 
 
-def _parse_dev(text: str) -> dict[str, str]:
-    mapping: dict[str, str] = {}
+def _parse_dev(text: str) -> dict[str, tuple[str, str]]:
+    mapping: dict[str, tuple[str, str]] = {}
     current_phy: str | None = None
+    current_iface: str | None = None
+    current_mode = "unknown"
     for line in text.splitlines():
         phy_match = re.match(r"^phy#(\d+)\s*$", line)
         if phy_match:
+            if current_iface and current_phy:
+                mapping[current_iface] = (current_phy, current_mode)
             current_phy = f"phy{phy_match.group(1)}"
+            current_iface = None
+            current_mode = "unknown"
             continue
         iface_match = re.match(r"^\s*Interface\s+(\S+)", line)
         if iface_match and current_phy:
-            mapping[iface_match.group(1)] = current_phy
+            if current_iface:
+                mapping[current_iface] = (current_phy, current_mode)
+            current_iface = iface_match.group(1)
+            current_mode = "unknown"
+            continue
+        mode_match = re.match(r"^\s*type\s+(\S+)", line)
+        if mode_match and current_iface:
+            current_mode = mode_match.group(1)
+    if current_iface and current_phy:
+        mapping[current_iface] = (current_phy, current_mode)
     return mapping
 
 
@@ -88,12 +104,14 @@ def _parse_wiphys(text: str) -> dict[str, dict[str, object]]:
     return wiphys
 
 
-def _capability(iface: str, phy: str, info: dict[str, object]) -> Capability:
+def _capability(
+    iface: str, phy: str, info: dict[str, object], current_mode: str
+) -> Capability:
     modes = info["modes"]
     bands = info["bands"]
     commands = info["commands"]
     assert isinstance(modes, set) and isinstance(bands, set) and isinstance(commands, set)
-    return Capability(iface, phy, modes, bands, "frame" in commands)
+    return Capability(iface, phy, modes, bands, "frame" in commands, current_mode)
 
 
 def detect_iface(preferred: str | None = None) -> Capability:
@@ -101,7 +119,9 @@ def detect_iface(preferred: str | None = None) -> Capability:
     if missing:
         raise MissingDependenciesError("missing required binaries: " + ", ".join(missing))
 
-    mapping = _parse_dev(_run([IW, "dev"]))
+    dev_info = _parse_dev(_run([IW, "dev"]))
+    mapping = {iface: phy for iface, (phy, _) in dev_info.items()}
+    modes = {iface: mode for iface, (_, mode) in dev_info.items()}
     wiphys = _parse_wiphys(_run([IW, "list"]))
 
     if preferred is not None:
@@ -110,7 +130,7 @@ def detect_iface(preferred: str | None = None) -> Capability:
         phy = mapping.get(preferred)
         if phy is None or "monitor" not in wiphys.get(phy, {}).get("modes", set()):
             raise UnsupportedInterfaceError(f"{preferred} is not monitor-capable")
-        return _capability(preferred, phy, wiphys[phy])
+        return _capability(preferred, phy, wiphys[phy], modes.get(preferred, "unknown"))
 
     for iface in sorted(mapping):
         if iface == ANDROID_STA_IFACE:
@@ -118,7 +138,7 @@ def detect_iface(preferred: str | None = None) -> Capability:
         phy = mapping[iface]
         info = wiphys.get(phy)
         if info and "monitor" in info.get("modes", set()):
-            return _capability(iface, phy, info)
+            return _capability(iface, phy, info, modes.get(iface, "unknown"))
     raise UnsupportedInterfaceError("no monitor-capable interface found")
 
 

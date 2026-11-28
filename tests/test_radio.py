@@ -42,6 +42,21 @@ IW_LIST_STA = """Wiphy phy0
 \t\t * new_interface
 """
 
+IW_LIST_RTL8814AU = """Wiphy phy2
+\twiphy index: 2
+\tSupported interface modes:
+\t\t * managed
+\t\t * monitor
+\tBand 1:
+\t\tFrequencies:
+\t\t\t* 2412.0 MHz [1] (20.0 dBm)
+\tBand 2:
+\t\tFrequencies:
+\t\t\t* 5180.0 MHz [36] (20.0 dBm)
+\tSupported commands:
+\t\t * frame
+"""
+
 
 def _run_with(dev_output: str, list_output: str):
     def fake_run(argv: list[str]) -> str:
@@ -63,6 +78,30 @@ def test_detect_iface_selects_monitor_capable_adapter(monkeypatch) -> None:
     assert "monitor" in cap.modes
     assert cap.bands == {2}
     assert cap.can_inject is True
+
+
+def test_detect_iface_records_current_mode(monkeypatch) -> None:
+    from atwa_nh import radio
+
+    monkeypatch.setattr(radio, "_run", _run_with(IW_DEV, IW_LIST_AR9271))
+    assert radio.detect_iface().current_mode == "managed"
+
+
+def test_detect_iface_accepts_explicit_wlan1(monkeypatch) -> None:
+    from atwa_nh import radio
+
+    monkeypatch.setattr(radio, "_run", _run_with(IW_DEV, IW_LIST_AR9271))
+    assert radio.detect_iface("wlan1").iface == "wlan1"
+
+
+def test_detect_iface_handles_rtl8814au_fixture(monkeypatch) -> None:
+    from atwa_nh import radio
+
+    dev = IW_DEV.replace("phy#1", "phy#2")
+    monkeypatch.setattr(radio, "_run", _run_with(dev, IW_LIST_RTL8814AU))
+    cap = radio.detect_iface()
+    assert cap.can_inject is True
+    assert cap.bands == {2, 5}
 
 
 def test_detect_iface_rejects_android_sta(monkeypatch) -> None:

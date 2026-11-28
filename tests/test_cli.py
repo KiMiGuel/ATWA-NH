@@ -79,6 +79,17 @@ def test_cli_import_does_not_load_command_modules() -> None:
     assert "atwa_nh.commands.scan" not in sys.modules
 
 
+def test_cli_reports_domain_errors_without_traceback(monkeypatch, capsys) -> None:
+    from atwa_nh import cli
+
+    def boom(args):
+        raise cli.UnsupportedInterfaceError("wlan0 is the Android STA interface")
+
+    monkeypatch.setattr(cli, "_dispatch", boom)
+    assert cli.main(["scan"]) == 2
+    assert "error: wlan0 is the Android STA interface" in capsys.readouterr().err
+
+
 def test_module_entrypoint_invokes_cli_main(monkeypatch) -> None:
     from atwa_nh import cli
 

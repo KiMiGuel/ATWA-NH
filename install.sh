@@ -5,6 +5,10 @@ set -eu
 
 SRC_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 PYTHON=${PYTHON:-/usr/bin/python3}
+"$PYTHON" -c 'import scapy' >/dev/null 2>&1 || {
+  echo "error: scapy is required inside the chroot before installing atwa-nh" >&2
+  exit 1
+}
 DEST=$("$PYTHON" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
 
 mkdir -p "$DEST/atwa_nh/commands"

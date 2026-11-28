@@ -96,6 +96,32 @@ def test_wps_recon_filters_wps_enabled() -> None:
     assert wps_recon([enabled, plain]) == [enabled]
 
 
+def test_parse_beacon_rejects_qos_data_frame() -> None:
+    from atwa_nh.scan import parse_beacon
+
+    qos = bytearray(beacon_bytes())
+    qos[0] = 0x88  # type=data (0x08), subtype=8 (QoS data)
+    assert parse_beacon(bytes(qos)) is None
+
+
+def test_eapol_hunt_handler_uses_requested_duration(monkeypatch) -> None:
+    from atwa_nh.cli import build_parser
+    from atwa_nh.commands import recon as command
+    from atwa_nh.radio import Capability
+
+    cap = Capability("wlan1", "phy1", {"monitor"}, {2}, True)
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(command, "resolve_capability", lambda args: cap)
+    def fake_hunt(selected, duration):
+        seen["duration"] = duration
+        return []
+
+    monkeypatch.setattr(command, "hunt_eapol", fake_hunt)
+    args = build_parser().parse_args(["eapol-hunt", "--duration", "3"])
+    assert command.eapol_hunt(args) == 0
+    assert seen["duration"] == 3.0
+
+
 def test_scan_command_accepts_managed_flag() -> None:
     from atwa_nh.cli import build_parser
 
@@ -121,3 +147,24 @@ def test_scan_handler_uses_managed_scan_when_requested(monkeypatch) -> None:
 
     monkeypatch.setattr(command, "scan_monitor", unexpected)
     assert command.main(build_parser().parse_args(["scan", "--managed"])) == 0
+
+
+def test_scan_handler_auto_selects_managed_for_managed_interface(monkeypatch) -> None:
+    from atwa_nh.cli import build_parser
+    from atwa_nh.commands import scan as command
+    from atwa_nh.models import AccessPoint
+    from atwa_nh.radio import Capability
+
+    cap = Capability("wlan1", "phy1", {"monitor"}, {2}, True, "managed")
+    monkeypatch.setattr(command, "resolve_capability", lambda args: cap)
+    monkeypatch.setattr(
+        command,
+        "scan_managed",
+        lambda iface: [AccessPoint(bssid="aa:bb:cc:dd:ee:01", ssid="AutoManaged")],
+    )
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("monitor scan should not run while interface is managed")
+
+    monkeypatch.setattr(command, "scan_monitor", unexpected)
+    assert command.main(build_parser().parse_args(["scan"])) == 0

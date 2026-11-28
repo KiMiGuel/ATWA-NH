@@ -22,6 +22,18 @@ def test_install_script_excludes_removed_tools() -> None:
     assert "airmon-ng" not in code
 
 
+def test_dependencies_are_minimal() -> None:
+    text = (ROOT / "pyproject.toml").read_text()
+    for unused in ("dpkt", "cryptography", "pycryptodome"):
+        assert unused not in text
+    assert "scapy" in text
+
+
+def test_install_script_checks_scapy() -> None:
+    code = _script_code()
+    assert "import scapy" in code
+
+
 def test_readme_documents_custom_command() -> None:
     text = (ROOT / "README.md").read_text()
     assert "Custom Command" in text
