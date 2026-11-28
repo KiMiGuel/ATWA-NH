@@ -1,19 +1,24 @@
-# NetHunter launch entry
+# Running ATWA-NH in NetHunter
 
-ATWA-NH is intended to run from **NetHunter Terminal** using a chrooted Kali
-session. There is no GUI and no password cracker in this port.
+ATWA-NH is a CLI-only tool. There is no GUI and no password cracker. It runs in
+the ARM64 Kali chroot from NetHunter Terminal or from a Custom Command.
 
-## Install inside the chroot
+> [!IMPORTANT]
+> Android Wi-Fi (`wlan0`) and the vendor `wpa_supplicant` are never touched.
+> No `airmon-ng check kill`, no `svc wifi disable`, no global regdomain change.
 
-From PyPI (`scapy` is installed automatically as a dependency):
+## 1. Install
+
+Inside the chroot, install from PyPI:
 
 ```sh
 python3 -m pip install atwa-nh
 atwa-nh --help
 ```
 
-This creates the `atwa-nh` command in the chroot. If you prefer source, clone
-the repo and run the local installer:
+This creates `atwa-nh` and installs `scapy` as a dependency.
+
+To install from source instead:
 
 ```sh
 git clone https://github.com/KiMiGuel/ATWA-NH.git
@@ -21,27 +26,39 @@ cd ATWA-NH
 sh install.sh
 ```
 
-The script copies `atwa_nh` into the chroot's Python site-packages. It does
-not write to `/system`, does not create executables on `/sdcard`, and does not
-run `apt` or `sudo`. `scapy` must already be installed for the source path.
+The installer copies `atwa_nh` into the chroot's site-packages. It needs
+`scapy` installed first and does not write to `/system` or `/sdcard`.
 
-## Interactive menu
+## 2. Find your adapter
 
-Run `atwa-nh` with no arguments from NetHunter Terminal to open the numbered
-menu (requires a TTY):
+```sh
+iw dev
+```
+
+Use a monitor-capable USB adapter — never `wlan0`. The reference adapter is
+AR9271; MT7610U is validated dual-band. ATWA-NH rejects the Android STA
+interface even if you pass it with `--iface`.
+
+## 3. Run from the terminal
 
 ```sh
 atwa-nh
 ```
 
-If you installed from source, use `/usr/bin/python3 -m atwa_nh` instead.
+With no arguments, `atwa-nh` opens a numbered menu (requires a TTY). It lists
+the seven commands plus `0) Exit`, asks only for the values each command needs,
+and uses ATWA-NG's electric-blue palette. `NO_COLOR` or piped output gives
+plain text. If you installed from source, use `/usr/bin/python3 -m atwa_nh`.
 
-The menu lists the seven on-air commands plus `0) Exit`, prompts only for the
-values each command needs, and reuses the existing command handlers. It uses
-ATWA-NG's electric-blue-on-black palette; `NO_COLOR` or piped output disables
-escape codes. Scripted calls keep the normal `atwa-nh <command> ...` form.
+Single commands work the same way:
 
-## Custom Command
+```sh
+atwa-nh scan --iface wlan1
+atwa-nh wps-recon --iface wlan1
+atwa-nh handshake --iface wlan1 --duration 30
+```
+
+## 4. Add a Custom Command
 
 In the NetHunter app, add a **Custom Command** with this line:
 
@@ -49,29 +66,32 @@ In the NetHunter app, add a **Custom Command** with this line:
 /usr/bin/python3 -m atwa_nh scan --iface wlan1
 ```
 
-Substitute `wlan1` with the adapter reported by the runtime capability probe.
-The tool refuses to use `wlan0` (the Android STA interface). If the adapter is
-currently in managed mode, the scan uses `iw dev <iface> scan` automatically;
-`--managed` forces that path explicitly. `scapy` must be installed in the
-chroot before running the installer (it is required for monitor/capture work).
-
-Other on-air commands:
+Use the absolute module path — the app does not inherit the chroot's `PATH`.
+Substitute the adapter name shown by `iw dev`. Other useful commands:
 
 ```sh
-/usr/bin/python3 -m atwa_nh wps-recon --iface wlan1
-/usr/bin/python3 -m atwa_nh handshake --iface wlan1 --duration 30
 /usr/bin/python3 -m atwa_nh pmkid --iface wlan1 --duration 30
 /usr/bin/python3 -m atwa_nh deauth --iface wlan1 --bssid <bssid> --client <mac>
 /usr/bin/python3 -m atwa_nh verify-capture --file <capture.pcap>
 ```
 
+> [!NOTE]
+> If the adapter is in managed mode, `scan` and `wps-recon` use
+> `iw dev <iface> scan` automatically. `--managed` forces that path.
+
+> [!WARNING]
+> `deauth` is fail-closed: it reports `verified=False` until delivery is
+> confirmed by ACK counters, TX status, or a second sniffer. `sendp()` accepting
+> a frame is not proof of injection.
+
+## Where files go
+
+Captures are written to `/sdcard/nh_files/atwa-ng` when available, otherwise
+to `$HOME/.atwa-nh` inside the chroot.
+
 ## Hardware notes
 
-- Built-in `wlan0` stays untouched; Android's vendor `wpa_supplicant` is never
-  killed. No `airmon-ng check kill`, no `svc wifi disable`, no global regdomain
-  change.
-- AR9271 (`ath9k_htc`) is the reference adapter. mt76 and RTL8814AU are
-  capability-probed at runtime; injection is gated on the `frame` nl80211
-  command.
-- Captures land under `/sdcard/nh_files/atwa-ng` when available, otherwise
-  `$HOME/.atwa-nh` inside the chroot.
+- Built-in `wlan0` stays connected; Android's vendor supplicant is never killed.
+- AR9271 (`ath9k_htc`) is the reference adapter; MT7610U (`mt76`) is validated
+  dual-band; RTL8814AU is experimental; RTL8811AU is retired.
+- Injection is gated on the adapter's `frame` nl80211 command.
