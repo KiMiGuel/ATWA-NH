@@ -28,6 +28,8 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument("--file", required=True)
         else:
             sub.add_argument("--duration", type=float, default=10.0)
+            if name in ("scan", "wps-recon"):
+                sub.add_argument("--managed", action="store_true")
     return parser
 
 

@@ -8,7 +8,8 @@ from ._common import resolve_capability
 
 def wps_recon(args: argparse.Namespace) -> int:
     cap = resolve_capability(args)
-    aps = scan_managed(cap.iface) if "monitor" not in cap.modes else scan_monitor(cap, 10.0)
+    managed = getattr(args, "managed", False) or "monitor" not in cap.modes
+    aps = scan_managed(cap.iface) if managed else scan_monitor(cap, args.duration)
     for ap in wps_recon(aps):
         print(f"{ap.bssid}\t{ap.ssid or '<hidden>'}\tWPS={ap.wps}")
     return 0
