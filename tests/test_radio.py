@@ -6,7 +6,7 @@ IW_DEV = """phy#1
 \tInterface wlan1
 \t\tifindex 32
 \t\twdev 0x100000001
-\t\taddr 44:94:fc:e8:6f:42
+\t\taddr 02:00:00:00:00:02
 \t\ttype managed
 phy#0
 \tInterface wlan0

@@ -1,12 +1,12 @@
 import struct
 
-IW_SCAN_OUTPUT = """BSS 6e:1f:20:75:bb:7b(on wlan0)
+IW_SCAN_OUTPUT = """BSS 02:00:00:00:00:01(on wlan0)
 \tfreq: 2412
 \tsignal: -54.00 dBm
-SSID: Totalplay-CAAF
+SSID: TestNet
 \tcapability: ESS Privacy ShortPreamble (0x0431)
 \tRSN:     * Version: 1
-BSS 44:94:fc:e8:6f:42(on wlan0)
+BSS 02:00:00:00:00:02(on wlan0)
 \tfreq: 2462
 \tsignal: -70.00 dBm
 SSID: \\x00\\x01hidden
@@ -14,7 +14,7 @@ SSID: \\x00\\x01hidden
 BSS aa:bb:cc:dd:ee:ff(on wlan0)
 \tfreq: 5180
 \tsignal: -60.00 dBm
-SSID: NETGEAR79-5G
+SSID: TestNet-5G
 \tcapability: ESS Privacy
 \tWPA:  * Version: 1
 """
@@ -41,12 +41,12 @@ def test_scan_managed_parses_iw_output(monkeypatch) -> None:
     monkeypatch.setattr(scan, "_run_iw", lambda iface: Result())
     aps = scan.scan_managed("wlan0")
     assert len(aps) == 3
-    assert aps[0].ssid == "Totalplay-CAAF"
+    assert aps[0].ssid == "TestNet"
     assert aps[0].channel == 1
     assert aps[0].security == "WPA2"
     assert aps[0].signal == -54
     assert aps[1].ssid is None
-    assert aps[2].ssid == "NETGEAR79-5G"
+    assert aps[2].ssid == "TestNet-5G"
     assert aps[2].channel == 36
     assert aps[2].security == "WPA"
 
