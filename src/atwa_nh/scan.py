@@ -114,7 +114,7 @@ def _strip_radiotap(raw: bytes) -> bytes:
 
 def parse_beacon(raw: bytes) -> AccessPoint | None:
     frame = _strip_radiotap(raw)
-    if len(frame) < 36 or (frame[0] >> 4) & 0x0F not in (0x08, 0x05):
+    if len(frame) < 36 or frame[0] & 0x0C != 0 or (frame[0] >> 4) & 0x0F not in (0x08, 0x05):
         return None
     bssid = ":".join(f"{byte:02x}" for byte in frame[10:16])
     capability = int.from_bytes(frame[34:36], "little")

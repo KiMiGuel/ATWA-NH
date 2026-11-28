@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import sys
+
+from .radio import UnsupportedInterfaceError
 
 COMMANDS: dict[str, tuple[str, str]] = {
     "scan": ("atwa_nh.commands.scan:main", "Scan access points"),
@@ -41,4 +44,9 @@ def _dispatch(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    return _dispatch(build_parser().parse_args(argv))
+    args = build_parser().parse_args(argv)
+    try:
+        return _dispatch(args)
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
