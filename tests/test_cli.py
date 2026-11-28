@@ -1,0 +1,59 @@
+import sys
+
+import pytest
+
+
+def test_help_exits_zero(capsys) -> None:
+    from atwa_nh.cli import main
+
+    with pytest.raises(SystemExit) as exc:
+        main(["--help"])
+    assert exc.value.code == 0
+    assert "usage:" in capsys.readouterr().out
+
+
+def test_unknown_command_exits_two() -> None:
+    from atwa_nh.cli import main
+
+    with pytest.raises(SystemExit) as exc:
+        main(["bogus"])
+    assert exc.value.code == 2
+
+
+def test_no_crack_or_gui_subcommands() -> None:
+    from atwa_nh.cli import build_parser
+
+    parser = build_parser()
+    subparsers = [a for a in parser._actions if getattr(a, "choices", None) is not None][0]
+    choices = set(subparsers.choices)
+    assert "crack" not in choices
+    assert "gui" not in choices
+    assert "scan" in choices
+
+
+def test_iface_flag_accepted_and_forwarded(monkeypatch) -> None:
+    from atwa_nh import cli
+
+    seen = {}
+
+    def capture(args):
+        seen["iface"] = args.iface
+        return 0
+
+    monkeypatch.setattr(cli, "_dispatch", capture)
+    assert cli.main(["scan", "--iface", "wlan9"]) == 0
+    assert seen["iface"] == "wlan9"
+
+
+def test_iface_flag_on_every_on_air_command() -> None:
+    from atwa_nh.cli import COMMANDS, build_parser
+
+    for name in COMMANDS:
+        args = build_parser().parse_args([name, "--iface", "wlan7"])
+        assert args.iface == "wlan7"
+
+
+def test_cli_import_does_not_load_command_modules() -> None:
+    import atwa_nh.cli  # noqa: F401
+
+    assert "atwa_nh.commands.scan" not in sys.modules
