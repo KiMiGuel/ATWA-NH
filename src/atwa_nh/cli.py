@@ -44,7 +44,12 @@ def _dispatch(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    requested = list(sys.argv[1:] if argv is None else argv)
+    if not requested and sys.stdin.isatty():
+        from .menu import run_menu
+
+        return run_menu()
+    args = build_parser().parse_args(requested)
     try:
         return _dispatch(args)
     except Exception as exc:

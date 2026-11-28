@@ -4,7 +4,9 @@ A lightweight, CLI-only WiFi test suite for Kali NetHunter. It runs inside the
 ARM64 Kali chroot from NetHunter Terminal, uses a detected monitor-capable USB
 adapter, and leaves Android Wi-Fi (`wlan0`) and its vendor supplicant untouched.
 
-No GUI. No password cracking. No vendored x86 binaries.
+No GUI. No password cracking. No vendored x86 binaries. Run it with no
+arguments in a terminal for a small numbered menu; scripted use keeps the
+`atwa_nh <command> ...` form.
 
 ## Commands
 

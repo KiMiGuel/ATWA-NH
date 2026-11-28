@@ -14,6 +14,20 @@ The script copies `atwa_nh` into the chroot's Python site-packages. It does
 not write to `/system`, does not create executables on `/sdcard`, and does not
 run `apt` or `sudo`.
 
+## Interactive menu
+
+Run `atwa_nh` with no arguments from NetHunter Terminal to open the numbered
+menu (requires a TTY):
+
+```sh
+/usr/bin/python3 -m atwa_nh
+```
+
+The menu lists the seven on-air commands plus `0) Exit`, prompts only for the
+values each command needs, and reuses the existing command handlers. It uses
+ATWA-NG's electric-blue-on-black palette; `NO_COLOR` or piped output disables
+escape codes. Scripted calls keep the normal `atwa_nh <command> ...` form.
+
 ## Custom Command
 
 In the NetHunter app, add a **Custom Command** with this line:
