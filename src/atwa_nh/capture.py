@@ -4,6 +4,7 @@ import struct
 import time
 from pathlib import Path
 
+from .models import InjectionResult
 from .paths import resolve_outdir
 from .radio import Capability
 from .scan import _sniff_frames, _strip_radiotap
@@ -51,9 +52,8 @@ def _capture_eapol(cap: Capability, duration: float, prefix: str) -> Path:
     frames: list[bytes] = []
 
     def on_frame(raw: bytes) -> None:
-        frame = _strip_radiotap(raw)
-        if EAPOL_ETHERTYPE in frame:
-            frames.append(frame)
+        if EAPOL_ETHERTYPE in _strip_radiotap(raw):
+            frames.append(raw)
 
     _sniff_frames(cap.iface, on_frame, duration)
     path = resolve_outdir() / f"{prefix}-{cap.iface}-{int(time.time())}.pcap"
@@ -90,9 +90,10 @@ def _send_frame(iface: str, frame: bytes) -> None:
     sendp(Raw(frame), iface=iface, verbose=False)
 
 
-def deauth(cap: Capability, bssid: str, client: str, count: int = 1) -> None:
+def deauth(cap: Capability, bssid: str, client: str, count: int = 1) -> InjectionResult:
     if not cap.can_inject:
         raise InjectionUnsupportedError(f"{cap.iface} cannot inject frames")
     frame = build_deauth(bssid, client)
     for _ in range(count):
         _send_frame(cap.iface, frame)
+    return InjectionResult(sent=count)
