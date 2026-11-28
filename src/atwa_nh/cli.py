@@ -20,6 +20,14 @@ def build_parser() -> argparse.ArgumentParser:
     for name, (_, help_text) in COMMANDS.items():
         sub = subparsers.add_parser(name, help=help_text)
         sub.add_argument("--iface", default=None, help="monitor-capable interface")
+        if name == "deauth":
+            sub.add_argument("--bssid", required=True)
+            sub.add_argument("--client", required=True)
+            sub.add_argument("--count", type=int, default=1)
+        elif name == "verify-capture":
+            sub.add_argument("--file", required=True)
+        else:
+            sub.add_argument("--duration", type=float, default=10.0)
     return parser
 
 
