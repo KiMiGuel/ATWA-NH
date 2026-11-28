@@ -5,3 +5,6 @@ __pycache__/
 .venv/
 .worktrees/
 graphify-out/
+dist/
+reports/
+research_notes/

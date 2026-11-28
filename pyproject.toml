@@ -5,8 +5,21 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "atwa-nh"
 version = "0.1.0"
-description = "Lightweight CLI-only WiFi test suite for Kali NetHunter"
+description = "ATWA-NG for NetHunter: lightweight CLI-only WiFi test suite for Kali NetHunter"
+readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "KiMiGuel" }]
+keywords = ["nethunter", "wifi", "80211", "atwa-ng"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Information Technology",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: Security",
+]
 dependencies = [
   "scapy>=2.5",
 ]

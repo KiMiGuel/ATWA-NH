@@ -1,0 +1,7 @@
+include LICENSE
+include README.md
+prune reports
+prune research_notes
+prune graphify-out
+prune .pytest_cache
+prune tests/__pycache__
