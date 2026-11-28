@@ -30,8 +30,8 @@ def _pcap_write(path: Path, frames: list[bytes]) -> None:
             handle.write(raw)
 
 
-def verify_capture(path: Path) -> bool:
-    data = path.read_bytes()
+def verify_capture(path: Path | str) -> bool:
+    data = Path(path).read_bytes()
     if len(data) < 24 or struct.unpack_from("<I", data, 0)[0] != PCAP_MAGIC:
         return False
     offset = 24

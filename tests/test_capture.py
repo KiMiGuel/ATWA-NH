@@ -45,6 +45,7 @@ def test_verify_capture_accepts_written_capture(monkeypatch, tmp_path: Path) -> 
     monkeypatch.setattr(capture, "resolve_outdir", lambda: tmp_path)
     path = capture.capture_handshake(_cap(True), 0.1)
     assert capture.verify_capture(path) is True
+    assert capture.verify_capture(str(path)) is True
 
 
 def test_deauth_raises_when_injection_unsupported(monkeypatch) -> None:
