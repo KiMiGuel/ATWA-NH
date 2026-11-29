@@ -18,7 +18,10 @@ python3 -m pip install atwa-nh
 atwa-nh --help
 ```
 
-This creates `atwa-nh` and installs `scapy` as a dependency.
+This creates `atwa-nh` and installs `dpkt` (radiotap / 802.11 decoding) and
+`pyroute2` (interface discovery and monitor-mode control via nl80211). Capture
+and injection use raw `AF_PACKET` sockets from the standard library; `iw`/`ip`
+remain as a fallback.
 
 To install from source instead:
 
@@ -28,8 +31,8 @@ cd ATWA-NH
 sh install.sh
 ```
 
-The installer copies `atwa_nh` into the chroot's site-packages. It needs
-`scapy` installed first and does not write to `/system` or `/sdcard`.
+The installer copies `atwa_nh` into the chroot's site-packages. It needs `dpkt`
+and `pyroute2` installed first and does not write to `/system` or `/sdcard`.
 
 ## 2. Find your adapter
 
@@ -49,10 +52,19 @@ interface supports monitor mode and accept the disruption to Android Wi-Fi.
 atwa-nh
 ```
 
-With no arguments, `atwa-nh` opens a numbered menu (requires a TTY). It lists
-the seven commands plus `0) Exit`, asks only for the values each command needs,
-and uses ATWA-NG's electric-blue palette. `NO_COLOR` or piped output gives
-plain text. If you installed from source, use `/usr/bin/python3 -m atwa_nh`.
+With no arguments, `atwa-nh` opens an **interface selection** screen (requires a
+TTY). It lists every wireless adapter reported by `iw dev` with its PHY, current
+mode and capabilities, so you can pick your external USB adapter by number
+instead of guessing its name. Select an adapter and ATWA-NH puts it into monitor
+mode automatically before showing the seven commands. Use `a` to include the
+protected `wlan0`, `r` to rescan after plugging in an adapter, and `q` to quit.
+Adapters whose PHY lacks monitor mode are rejected with an explanation.
+
+The menu then lists the seven commands, `i) Change interface` and `0) Exit`.
+Every command uses the adapter picked at startup — no per-command `iface`
+prompt — and asks only for the values the command actually needs. It uses
+ATWA-NG's electric-blue palette; `NO_COLOR` or piped output gives plain text.
+If you installed from source, use `/usr/bin/python3 -m atwa_nh`.
 
 Single commands work the same way:
 
@@ -61,6 +73,13 @@ atwa-nh scan --iface wlan1
 atwa-nh wps-recon --iface wlan1
 atwa-nh handshake --iface wlan1 --duration 30
 ```
+
+In the menu, `scan` and `wps-recon` show access points live while hopping across
+the adapter's supported channels. There is no duration prompt: the scan runs up
+to 60 seconds. Press **Enter** to stop early, then pick an AP from the numbered
+list, which is sorted by signal strength (strongest first). Its BSSID is
+prefilled for `deauth` and its channel is selected for `handshake` / `pmkid`.
+On a terminal the live view is redrawn in the same order.
 
 ## 4. Add a Custom Command
 
@@ -85,8 +104,8 @@ Substitute the adapter name shown by `iw dev`. Other useful commands:
 
 > [!WARNING]
 > `deauth` is fail-closed: it reports `verified=False` until delivery is
-> confirmed by ACK counters, TX status, or a second sniffer. `sendp()` accepting
-> a frame is not proof of injection.
+> confirmed by ACK counters, TX status, or a second sniffer. The raw socket
+> accepting a frame is not proof of injection.
 
 ## Where files go
 
