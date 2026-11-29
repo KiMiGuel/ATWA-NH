@@ -1,8 +1,11 @@
+import struct
 from pathlib import Path
 
 import pytest
 
-EAPOL = b"\x00\x11\x22\x33\x44\x55" + b"\x88\x8e" + b"\x01\x00\x00\x00"
+from atwa_nh.scan import LLC_SNAP_EAPOL
+
+EAPOL = b"\x00\x11\x22\x33\x44\x55" + LLC_SNAP_EAPOL + b"\x01\x00\x00\x00"
 
 
 def _cap(can_inject: bool):
@@ -46,6 +49,52 @@ def test_verify_capture_accepts_written_capture(monkeypatch, tmp_path: Path) -> 
     path = capture.capture_handshake(_cap(True), 0.1)
     assert capture.verify_capture(path) is True
     assert capture.verify_capture(str(path)) is True
+
+
+def test_verify_capture_rejects_beacon_with_eapol_bytes_in_ssid(tmp_path: Path) -> None:
+    from atwa_nh.capture import verify_capture
+
+    # A beacon whose SSID happens to contain 88 8e must not count as EAPOL.
+    frame = b"\x80\x00\x00\x00" + b"\x00" * 30 + b"\x88\x8e" + b"\x00" * 20
+    path = tmp_path / "beacon.pcap"
+    path.write_bytes(
+        struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 105)
+        + struct.pack("<IIII", 0, 0, len(frame), len(frame))
+        + frame
+    )
+    assert verify_capture(path) is False
+
+
+def test_capture_skips_writing_when_no_eapol(monkeypatch, tmp_path: Path) -> None:
+    from atwa_nh import capture
+    from tests.test_scan import beacon_bytes
+
+    monkeypatch.setattr(capture, "_sniff_frames", lambda iface, on_frame, duration: on_frame(beacon_bytes()))
+    monkeypatch.setattr(capture, "resolve_outdir", lambda: tmp_path)
+    assert capture.capture_handshake(_cap(True), 0.1) is None
+    assert list(tmp_path.glob("*.pcap")) == []
+
+
+def test_prune_empty_captures_removes_unusable_files(monkeypatch, tmp_path: Path) -> None:
+    from atwa_nh import capture
+    from atwa_nh.scan import LLC_SNAP_EAPOL
+
+    magic = struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 105)
+    (tmp_path / "handshake-empty.pcap").write_bytes(magic)
+    (tmp_path / "pmkid-beacon.pcap").write_bytes(
+        magic + struct.pack("<IIII", 0, 0, 4, 4) + b"\x88\x8e\x00\x00"
+    )
+    good = b"\x00" * 12 + LLC_SNAP_EAPOL + b"\x01"
+    good_path = tmp_path / "handshake-good.pcap"
+    good_path.write_bytes(magic + struct.pack("<IIII", 0, 0, len(good), len(good)) + good)
+    other = tmp_path / "test-eapol.pcap"
+    other.write_bytes(magic)
+
+    monkeypatch.setattr(capture, "resolve_outdir", lambda: tmp_path)
+    assert capture.prune_empty_captures() == 2
+    assert good_path.exists() and other.exists()
+    assert not (tmp_path / "handshake-empty.pcap").exists()
+    assert not (tmp_path / "pmkid-beacon.pcap").exists()
 
 
 def test_deauth_raises_when_injection_unsupported(monkeypatch) -> None:

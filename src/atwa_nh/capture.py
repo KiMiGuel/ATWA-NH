@@ -7,11 +7,12 @@ from pathlib import Path
 from .models import InjectionResult
 from .paths import resolve_outdir
 from .radio import Capability
-from .scan import _sniff_frames, _strip_radiotap
+from .scan import _sniff_frames, is_eapol_frame
 
 PCAP_MAGIC = 0xA1B2C3D4
 LINKTYPE_IEEE802_11 = 105
-EAPOL_ETHERTYPE = b"\x88\x8e"
+PCAP_HEADER_SIZE = 24
+CAPTURE_PREFIXES = ("handshake-", "pmkid-")
 
 
 class InjectionUnsupportedError(RuntimeError):
@@ -31,41 +32,65 @@ def _pcap_write(path: Path, frames: list[bytes]) -> None:
             handle.write(raw)
 
 
-def verify_capture(path: Path | str) -> bool:
-    data = Path(path).read_bytes()
-    if len(data) < 24 or struct.unpack_from("<I", data, 0)[0] != PCAP_MAGIC:
-        return False
-    offset = 24
-    found = False
+def _pcap_frames(data: bytes):
+    if len(data) < PCAP_HEADER_SIZE or struct.unpack_from("<I", data, 0)[0] != PCAP_MAGIC:
+        return
+    offset = PCAP_HEADER_SIZE
     while offset + 16 <= len(data):
         _, _, included, _ = struct.unpack_from("<IIII", data, offset)
         offset += 16
         if included <= 0 or offset + included > len(data):
-            return False
-        if EAPOL_ETHERTYPE in data[offset : offset + included]:
-            found = True
+            return
+        yield data[offset : offset + included]
         offset += included
-    return found
 
 
-def _capture_eapol(cap: Capability, duration: float, prefix: str) -> Path:
+def pcap_has_eapol(data: bytes) -> bool:
+    return any(is_eapol_frame(frame) for frame in _pcap_frames(data))
+
+
+def verify_capture(path: Path | str) -> bool:
+    return pcap_has_eapol(Path(path).read_bytes())
+
+
+def prune_empty_captures(directory: Path | str | None = None) -> int:
+    """Remove handshake/PMKID pcaps with no usable EAPOL frames."""
+    root = Path(directory) if directory is not None else resolve_outdir()
+    removed = 0
+    if not root.is_dir():
+        return removed
+    for path in root.glob("*.pcap"):
+        if not path.name.startswith(CAPTURE_PREFIXES):
+            continue
+        try:
+            if not pcap_has_eapol(path.read_bytes()):
+                path.unlink()
+                removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def _capture_eapol(cap: Capability, duration: float, prefix: str) -> Path | None:
     frames: list[bytes] = []
 
     def on_frame(raw: bytes) -> None:
-        if EAPOL_ETHERTYPE in _strip_radiotap(raw):
+        if is_eapol_frame(raw):
             frames.append(raw)
 
     _sniff_frames(cap.iface, on_frame, duration)
+    if not frames:
+        return None
     path = resolve_outdir() / f"{prefix}-{cap.iface}-{int(time.time())}.pcap"
     _pcap_write(path, frames)
     return path
 
 
-def capture_handshake(cap: Capability, duration: float) -> Path:
+def capture_handshake(cap: Capability, duration: float) -> Path | None:
     return _capture_eapol(cap, duration, "handshake")
 
 
-def capture_pmkid(cap: Capability, duration: float) -> Path:
+def capture_pmkid(cap: Capability, duration: float) -> Path | None:
     return _capture_eapol(cap, duration, "pmkid")
 
 
@@ -84,10 +109,9 @@ def build_deauth(bssid: str, client: str) -> bytes:
 
 
 def _send_frame(iface: str, frame: bytes) -> None:
-    from scapy.packet import Raw
-    from scapy.sendrecv import sendp
+    from .rawsock import send_frame
 
-    sendp(Raw(frame), iface=iface, verbose=False)
+    send_frame(iface, frame)
 
 
 def deauth(cap: Capability, bssid: str, client: str, count: int = 1) -> InjectionResult:

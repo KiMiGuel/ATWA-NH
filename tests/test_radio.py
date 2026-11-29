@@ -2,6 +2,15 @@ from pathlib import Path
 
 import pytest
 
+
+@pytest.fixture(autouse=True)
+def _force_iw_path(monkeypatch):
+    """Existing fixtures describe iw/ip output; exercise that path directly."""
+    from atwa_nh import radio
+
+    monkeypatch.setattr(radio, "USE_NETLINK", False)
+
+
 IW_DEV = """phy#1
 \tInterface wlan1
 \t\tifindex 32
@@ -101,6 +110,42 @@ def _run_with(dev_output: str, list_output: str):
             return list_output
         return ""
     return fake_run
+
+
+def test_list_interfaces_returns_all_usable_adapters(monkeypatch) -> None:
+    from atwa_nh import radio
+
+    monkeypatch.setattr(radio, "_run", _run_with(IW_DEV, IW_LIST_AR9271 + IW_LIST_STA))
+    caps = radio.list_interfaces()
+    assert [cap.iface for cap in caps] == ["wlan1"]
+    assert caps[0].current_mode == "managed"
+    assert "monitor" in caps[0].modes
+
+
+def test_list_interfaces_can_include_protected_sta(monkeypatch) -> None:
+    from atwa_nh import radio
+
+    monkeypatch.setattr(radio, "_run", _run_with(IW_DEV, IW_LIST_AR9271 + IW_LIST_STA))
+    caps = radio.list_interfaces(allow_sta=True)
+    assert [cap.iface for cap in caps] == ["wlan0", "wlan1"]
+
+
+def test_list_interfaces_includes_non_monitor_adapter(monkeypatch) -> None:
+    from atwa_nh import radio
+
+    list_text = IW_LIST_AR9271.replace(" * monitor\n", "")
+    monkeypatch.setattr(radio, "_run", _run_with(IW_DEV, list_text + IW_LIST_STA))
+    caps = radio.list_interfaces()
+    assert [cap.iface for cap in caps] == ["wlan1"]
+    assert "monitor" not in caps[0].modes
+
+
+def test_list_interfaces_reports_missing_dependencies(monkeypatch, tmp_path: Path) -> None:
+    from atwa_nh import radio
+
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(radio.MissingDependenciesError):
+        radio.list_interfaces()
 
 
 def test_detect_iface_selects_monitor_capable_adapter(monkeypatch) -> None:

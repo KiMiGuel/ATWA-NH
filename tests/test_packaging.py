@@ -30,14 +30,14 @@ def test_console_script_is_declared() -> None:
 
 def test_dependencies_are_minimal() -> None:
     text = (ROOT / "pyproject.toml").read_text()
-    for unused in ("dpkt", "cryptography", "pycryptodome"):
+    for unused in ("scapy", "cryptography", "pycryptodome"):
         assert unused not in text
-    assert "scapy" in text
+    assert "dpkt" in text
 
 
-def test_install_script_checks_scapy() -> None:
+def test_install_script_checks_dpkt() -> None:
     code = _script_code()
-    assert "import scapy" in code
+    assert "import dpkt" in code
 
 
 def test_readme_documents_custom_command() -> None:

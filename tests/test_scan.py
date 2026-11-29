@@ -81,21 +81,110 @@ def test_scan_monitor_feeds_frames_through_sniffer(monkeypatch) -> None:
     monkeypatch.setattr(
         scan,
         "_sniff_frames",
-        lambda iface, on_frame, duration: on_frame(raw),
+        lambda iface, on_frame, duration, stop=None: on_frame(raw),
     )
+    monkeypatch.setattr(scan, "set_channel", lambda cap, channel: None)
     cap = scan.Capability("wlan1", "phy1", {"monitor"}, {2}, True)
     aps = scan.scan_monitor(cap, 0.1)
     assert [ap.ssid for ap in aps] == ["TestAP"]
 
 
+def test_scan_monitor_emits_each_bssid_once_as_seen(monkeypatch) -> None:
+    from atwa_nh import scan
+
+    first = beacon_bytes(ssid=b"One")
+    other = bytearray(beacon_bytes(ssid=b"Two"))
+    other[16:22] = b"\xaa\xbb\xcc\xdd\xee\x01"
+    frames = [first, first, bytes(other)]
+    monkeypatch.setattr(scan, "_sniff_frames", lambda iface, on_frame, duration, stop=None: [on_frame(f) for f in frames])
+    monkeypatch.setattr(scan, "set_channel", lambda cap, channel: None)
+    seen = []
+    cap = scan.Capability("wlan1", "phy1", {"monitor"}, {2}, True)
+    aps = scan.scan_monitor(cap, 0.1, on_ap=seen.append)
+    assert [ap.ssid for ap in seen] == ["One", "Two"]
+    assert [ap.ssid for ap in aps] == ["One", "Two"]
+
+
+def test_scan_monitor_hops_channels_when_enabled(monkeypatch) -> None:
+    from atwa_nh import scan
+
+    captured: list[int] = []
+    monkeypatch.setattr(scan, "set_channel", lambda cap, ch: captured.append(ch))
+    monkeypatch.setattr(scan, "_sniff_frames", lambda iface, on_frame, duration, stop=None: None)
+    counter = [0.0]
+
+    def fake_monotonic() -> float:
+        counter[0] += 0.1
+        return counter[0]
+
+    monkeypatch.setattr(scan.time, "monotonic", fake_monotonic)
+    cap = scan.Capability("wlan1", "phy1", {"monitor"}, {2, 5}, True)
+    scan.scan_monitor(cap, 1.0)
+    assert captured[:3] == [1, 6, 11]
+
+
+def test_sort_by_signal_puts_strongest_first() -> None:
+    from atwa_nh.models import AccessPoint
+    from atwa_nh.scan import sort_by_signal
+
+    weak = AccessPoint(bssid="aa:bb:cc:dd:ee:03", signal=-80)
+    unknown = AccessPoint(bssid="aa:bb:cc:dd:ee:02", signal=None)
+    strong = AccessPoint(bssid="aa:bb:cc:dd:ee:01", signal=-35)
+    assert sort_by_signal([weak, unknown, strong]) == [strong, weak, unknown]
+
+
+def test_scan_monitor_respects_stop_callback(monkeypatch) -> None:
+    from atwa_nh import scan
+
+    monkeypatch.setattr(scan, "_sniff_frames", lambda *args, **kwargs: None)
+    monkeypatch.setattr(scan, "set_channel", lambda cap, channel: None)
+    cap = scan.Capability("wlan1", "phy1", {"monitor"}, {2}, True)
+    assert scan.scan_monitor(cap, 60.0, stop=lambda: True) == []
+
+
+def test_scan_monitor_stays_on_channel_when_hop_disabled(monkeypatch) -> None:
+    from atwa_nh import scan
+
+    captured: list[int] = []
+    durations: list[float] = []
+    monkeypatch.setattr(scan, "set_channel", lambda cap, ch: captured.append(ch))
+    monkeypatch.setattr(
+        scan, "_sniff_frames", lambda iface, on_frame, duration, stop=None: durations.append(duration)
+    )
+    cap = scan.Capability("wlan1", "phy1", {"monitor"}, {2}, True)
+    scan.scan_monitor(cap, 0.5, hop=False)
+    assert captured == []
+    assert durations == [0.5]
+
+
+def test_scan_command_prints_live_in_monitor_mode(monkeypatch, capsys) -> None:
+    from atwa_nh.cli import build_parser
+    from atwa_nh.commands import scan as command
+    from atwa_nh.models import AccessPoint
+    from atwa_nh.radio import Capability
+
+    cap = Capability("wlan1", "phy1", {"monitor"}, {2}, True, "monitor")
+    monkeypatch.setattr(command, "resolve_capability", lambda args: cap)
+
+    def fake_monitor(selected, duration, on_ap=None):
+        on_ap(AccessPoint(bssid="aa:bb:cc:dd:ee:01", ssid="LiveAP", channel=6, signal=-50))
+
+    monkeypatch.setattr(command, "scan_monitor", fake_monitor)
+    assert command.main(build_parser().parse_args(["scan", "--duration", "3"])) == 0
+    out = capsys.readouterr().out
+    assert "aa:bb:cc:dd:ee:01" in out and "LiveAP" in out and "-50 dBm" in out
+
+
 def test_eapol_hunt_detects_eapol_frames(monkeypatch) -> None:
     from atwa_nh import scan
 
-    eapol = b"\x00\x11\x22\x33\x44\x55" + b"\x88\x8e" + b"\x01\x00"
+    from atwa_nh.scan import LLC_SNAP_EAPOL
+
+    eapol = b"\x00\x11\x22\x33\x44\x55" + LLC_SNAP_EAPOL + b"\x01\x00"
     monkeypatch.setattr(
         scan,
         "_sniff_frames",
-        lambda iface, on_frame, duration: on_frame(eapol),
+        lambda iface, on_frame, duration, stop=None: on_frame(eapol),
     )
     cap = scan.Capability("wlan1", "phy1", {"monitor"}, {2}, True)
     assert scan.eapol_hunt(cap, 0.1) == [eapol]
