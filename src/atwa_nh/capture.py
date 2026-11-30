@@ -190,9 +190,20 @@ def capture_pmkid(
     )
 
 
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+
+
+def parse_mac(value: str) -> str:
+    """Normalize a MAC address to 12 hex digits, rejecting malformed input."""
+    cleaned = value.replace(":", "").replace("-", "")
+    if len(cleaned) != 12 or not all(char in _HEX_DIGITS for char in cleaned):
+        raise ValueError(f"invalid MAC address: {value!r}")
+    return cleaned
+
+
 def build_deauth(bssid: str, client: str) -> bytes:
-    bssid_bytes = bytes.fromhex(bssid.replace(":", ""))
-    client_bytes = bytes.fromhex(client.replace(":", ""))
+    bssid_bytes = bytes.fromhex(parse_mac(bssid))
+    client_bytes = bytes.fromhex(parse_mac(client))
     reason_disassoc_inactivity = b"\x03\x00"
     return (
         b"\xc0\x00\x00\x00"

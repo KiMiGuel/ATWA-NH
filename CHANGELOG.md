@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.1] - 2026-11-29
+
+### Fixed
+- Malformed `--bssid` / `--client` values now report `error: invalid MAC address: '…'` instead of a cryptic `bytes.fromhex` message.
+
 ## [1.0.0] - 2026-11-29
 
 ### Added
