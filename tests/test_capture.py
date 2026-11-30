@@ -72,6 +72,15 @@ def test_capture_handshake_sends_deauth_when_trigger_requested(tmp_path: Path) -
     assert sent[0][1][:4] == b"\xc0\x00\x00\x00"
 
 
+def test_build_deauth_rejects_malformed_mac_with_clear_message() -> None:
+    from atwa_nh.capture import build_deauth
+
+    with pytest.raises(ValueError, match="invalid MAC address: 'zz:gg'"):
+        build_deauth("zz:gg", "11:22:33:44:55:66")
+    with pytest.raises(ValueError, match="invalid MAC address: 'aabb'"):
+        build_deauth("aabb", "11:22:33:44:55:66")
+
+
 def test_capture_handshake_bounds_retained_frames(tmp_path: Path) -> None:
     from atwa_nh import capture
 

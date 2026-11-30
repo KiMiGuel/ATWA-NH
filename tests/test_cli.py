@@ -21,7 +21,7 @@ def test_version_flag_reports_current_version(capsys) -> None:
     with pytest.raises(SystemExit) as exc:
         main(["--version"])
     assert exc.value.code == 0
-    assert "atwa-nh 1.0.0" in capsys.readouterr().out
+    assert "atwa-nh 1.0.1" in capsys.readouterr().out
 
 
 def test_no_args_without_tty_prints_help(monkeypatch, capsys) -> None:
