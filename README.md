@@ -95,16 +95,23 @@ Replace `wlan1` with the adapter reported by the capability probe. See
 | `handshake` | Capture a 4-way handshake | `--iface`, `--duration` |
 | `pmkid` | Capture PMKIDs | `--iface`, `--duration` |
 | `deauth` | Inject deauthentication frames | `--iface`, `--bssid`, `--client`, `--count` |
-| `verify-capture` | Check a capture for EAPOL traffic | `--iface`, `--file` |
+| `verify-capture` | Check a capture for EAPOL traffic | `--file` |
 
 In the menu, `scan` and `wps-recon` print access points live while hopping the
 adapter's supported channels. There is no duration prompt: the scan runs up to
 60 seconds, and pressing **Enter** stops it early. ATWA-NH then lists the APs
-found so far, sorted by signal strength (strongest first) — pick one and its
-BSSID is prefilled for `deauth` and its channel is selected for `handshake` /
-`pmkid`. On a terminal the live view is redrawn in the same order.
+found so far, sorted by signal strength (strongest first) — the
+`target AP [1-N, q to skip]` prompt accepts any listed index (for example `11`),
+and an out-of-range value is rejected with a clear re-prompt. The chosen BSSID
+is prefilled for `deauth` and its channel is selected for `handshake` / `pmkid`.
+Press **t** in the main menu to pick another target from the last scan without
+rescanning. On a terminal the live view is redrawn in the same order.
 
-Every on-air command accepts `--iface` and `--allow-sta`. Interface names vary
+Run `atwa-nh --version` to print the installed release. With no arguments and
+no terminal attached, the CLI prints its help instead of an error.
+
+Every on-air command accepts `--iface` and `--allow-sta`. `verify-capture` only
+needs `--file`. Interface names vary
 between devices, so selection is based on the PHY's monitor capability, not a
 hardcoded name. The conventional STA name is protected by default;
 `--allow-sta` opts out deliberately. `scan` and `wps-recon` use

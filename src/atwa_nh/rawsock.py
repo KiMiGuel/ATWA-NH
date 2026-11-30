@@ -12,7 +12,8 @@ import select
 import socket
 import struct
 import time
-from typing import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 # linux/if_arp.h: ETH_P_ALL, used when binding a raw packet socket.
 ETH_P_ALL = 0x0003
@@ -36,6 +37,57 @@ def _open_socket() -> socket.socket:
 POLL_INTERVAL = 0.25
 
 
+@contextmanager
+def packet_socket(iface: str) -> Iterator[socket.socket]:
+    """Yield one bound raw socket, closed even if the caller raises.
+
+    Channel hopping reuses this single socket instead of reopening one per hop.
+    """
+    try:
+        sock = _open_socket()
+    except OSError as exc:
+        raise CaptureSocketError(f"cannot open raw socket: {exc}") from exc
+    try:
+        try:
+            sock.bind((iface, ETH_P_ALL))
+        except OSError as exc:
+            raise CaptureSocketError(f"cannot bind {iface}: {exc}") from exc
+        yield sock
+    finally:
+        sock.close()
+
+
+def read_frames(
+    sock: socket.socket,
+    duration: float,
+    on_frame: Callable[[bytes], None],
+    stop: Callable[[], bool] | None = None,
+    poll_interval: float = POLL_INTERVAL,
+) -> None:
+    """Read frames from an already-bound socket for *duration* seconds."""
+    deadline = time.monotonic() + max(float(duration), 0.0)
+    while True:
+        if stop is not None and stop():
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            ready, _, _ = select.select(
+                [sock], [], [], min(remaining, poll_interval)
+            )
+        except InterruptedError:
+            continue
+        if not ready:
+            continue
+        try:
+            frame = sock.recv(BUFFER_SIZE)
+        except InterruptedError:
+            continue
+        if frame:
+            on_frame(frame)
+
+
 def sniff_frames(
     iface: str,
     on_frame: Callable[[bytes], None],
@@ -48,54 +100,14 @@ def sniff_frames(
     socket is always closed, including when the callback raises. *stop* is
     polled between reads so a caller can end the capture early.
     """
-    try:
-        sock = _open_socket()
-    except OSError as exc:
-        raise CaptureSocketError(f"cannot open raw socket: {exc}") from exc
-
-    try:
-        try:
-            sock.bind((iface, ETH_P_ALL))
-        except OSError as exc:
-            raise CaptureSocketError(f"cannot bind {iface}: {exc}") from exc
-
-        deadline = time.monotonic() + max(float(duration), 0.0)
-        while True:
-            if stop is not None and stop():
-                break
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            try:
-                ready, _, _ = select.select(
-                    [sock], [], [], min(remaining, POLL_INTERVAL)
-                )
-            except InterruptedError:
-                continue
-            if not ready:
-                continue
-            try:
-                frame = sock.recv(BUFFER_SIZE)
-            except InterruptedError:
-                continue
-            if frame:
-                on_frame(frame)
-    finally:
-        sock.close()
+    with packet_socket(iface) as sock:
+        read_frames(sock, duration, on_frame, stop)
 
 
 def send_frame(iface: str, frame: bytes) -> None:
     """Inject *frame* on *iface* byte-for-byte via a raw AF_PACKET socket."""
-    try:
-        sock = _open_socket()
-    except OSError as exc:
-        raise CaptureSocketError(f"cannot open raw socket: {exc}") from exc
-
-    try:
+    with packet_socket(iface) as sock:
         try:
-            sock.bind((iface, ETH_P_ALL))
             sock.sendall(frame)
         except OSError as exc:
             raise CaptureSocketError(f"cannot inject on {iface}: {exc}") from exc
-    finally:
-        sock.close()

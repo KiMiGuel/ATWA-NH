@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import threading
@@ -7,6 +8,7 @@ from dataclasses import replace
 from typing import Callable, TextIO
 
 from . import cli
+from .display import ap_table
 from .models import AccessPoint
 from .radio import (
     Capability,
@@ -21,8 +23,8 @@ from .theme import color_enabled, style
 SCAN_DURATION = 60.0
 
 OPTIONS = [
-    ("1", "scan", "Scan access points"),
-    ("2", "wps-recon", "WPS reconnaissance"),
+    ("1", "scan", "Scan and choose a target"),
+    ("2", "wps-recon", "Find WPS networks (choose a target)"),
     ("3", "handshake", "Capture a 4-way handshake"),
     ("4", "pmkid", "Capture PMKIDs"),
     ("5", "eapol-hunt", "Hunt EAPOL frames"),
@@ -33,6 +35,17 @@ OPTIONS = [
 
 def _ask(input_fn: Callable[[str], str], prompt: str) -> str:
     return input_fn(prompt).strip()
+
+
+def _terminal_width() -> int:
+    try:
+        return max(20, shutil.get_terminal_size().columns)
+    except (AttributeError, OSError, ValueError):
+        return 80
+
+
+def _fit(text: str, width: int) -> str:
+    return text if len(text) <= width else text[: width - 1] + "…"
 
 
 def _capabilities_label(cap: Capability) -> str:
@@ -47,8 +60,14 @@ def _capabilities_label(cap: Capability) -> str:
 def _render_interfaces(
     stream: TextIO, caps: list[Capability], color: bool, allow_sta: bool
 ) -> None:
-    print(style("ATWA-NH  interface selection", "accent", enabled=color), file=stream)
-    print(style("-" * 28, "border_dim", enabled=color), file=stream)
+    print(
+        style("ATWA-NH  interface selection", "accent", enabled=color, bold=True),
+        file=stream,
+    )
+    print(
+        style("-" * min(28, _terminal_width()), "border_dim", enabled=color, dim=True),
+        file=stream,
+    )
     print("Detected wireless interfaces:", file=stream)
     if caps:
         header = f" {'#':<3}{'IFACE':<10}{'PHY':<8}{'MODE':<10}CAPABILITIES"
@@ -127,8 +146,15 @@ def select_interface(
 def _render(
     stream: TextIO, color: bool, target: AccessPoint | None = None
 ) -> None:
-    print(style("ATWA-NH  wireless test menu", "accent", enabled=color), file=stream)
-    print(style("-" * 28, "border_dim", enabled=color), file=stream)
+    width = _terminal_width()
+    print(
+        style("ATWA-NH  wireless test menu", "accent", enabled=color, bold=True),
+        file=stream,
+    )
+    print(
+        style("-" * min(28, width), "border_dim", enabled=color, dim=True),
+        file=stream,
+    )
     if target is None:
         target_line = "Target: none (scan to pick one)"
     else:
@@ -136,20 +162,42 @@ def _render(
         signal = f" {target.signal} dBm" if target.signal is not None else ""
         ssid = target.ssid or "<hidden>"
         target_line = f"Target: {ssid} [{target.bssid}]{channel}{signal}"
-    print(style(target_line, "info" if target else "muted", enabled=color), file=stream)
+    print(
+        style(_fit(target_line, width), "info" if target else "muted", enabled=color),
+        file=stream,
+    )
     print(file=stream)
     for key, _, label in OPTIONS:
         print(f" {style(key + ')', 'fg', enabled=color)} {label}", file=stream)
+    print(
+        f" {style('t)', 'muted', enabled=color)} Choose target from last scan",
+        file=stream,
+    )
     print(f" {style('i)', 'muted', enabled=color)} Change interface", file=stream)
     print(f" {style('0)', 'muted', enabled=color)} Exit", file=stream)
     print(file=stream)
 
 
-def _format_ap(ap: AccessPoint) -> str:
-    return (
-        f"{ap.bssid}\t{ap.ssid or '<hidden>'}\tch={ap.channel}"
-        f"\t{ap.security}\t{ap.signal} dBm"
-    )
+def _choose_target(
+    ask: Callable[[str], str],
+    stream: TextIO,
+    color: bool,
+    entries: list[AccessPoint],
+) -> AccessPoint | None:
+    while True:
+        choice = _ask(ask, f"target AP [1-{len(entries)}, q to skip]: ").lower()
+        if choice in ("q", "quit", "skip", ""):
+            return None
+        if choice.isdigit() and 1 <= int(choice) <= len(entries):
+            return entries[int(choice) - 1]
+        print(
+            style(
+                f"Invalid target. Choose 1-{len(entries)} or q to skip.",
+                "error",
+                enabled=color,
+            ),
+            file=stream,
+        )
 
 
 def _interactive_scan(
@@ -158,11 +206,13 @@ def _interactive_scan(
     color: bool,
     cap: Capability,
     wps_only: bool = False,
+    results: list[AccessPoint] | None = None,
 ) -> AccessPoint | None:
     """Scan until Enter or the timeout, then let the user pick a target AP."""
     found: dict[str, AccessPoint] = {}
     stop = threading.Event()
     printed = 0
+    width = _terminal_width()
     try:
         live = bool(stream.isatty())
     except (AttributeError, OSError):
@@ -173,17 +223,16 @@ def _interactive_scan(
         if wps_only and ap.wps != "enabled":
             return
         found[ap.bssid] = ap
-        entries = sort_by_signal(found.values())
-        if live:
-            # Redraw the live view in signal order instead of arrival order.
-            if printed:
-                stream.write(f"\x1b[{printed}A")
-            for entry in entries:
-                stream.write("\x1b[2K" + _format_ap(entry) + "\n")
-            stream.flush()
-            printed = len(entries)
-        else:
-            print(_format_ap(ap), file=stream, flush=True)
+        if not live:
+            return
+        # Redraw the whole table in signal order; every AP is one row.
+        lines = ap_table(sort_by_signal(found.values()), width)
+        if printed:
+            stream.write(f"\x1b[{printed}A")
+        for line in lines:
+            stream.write("\x1b[2K" + line + "\n")
+        stream.flush()
+        printed = len(lines)
 
     def worker() -> None:
         try:
@@ -218,14 +267,13 @@ def _interactive_scan(
         file=stream,
     )
     entries = sort_by_signal(found.values())
-    for index, ap in enumerate(entries, 1):
-        print(f" {index}) {_format_ap(ap)}", file=stream)
+    if results is not None:
+        results[:] = entries
+    for line in ap_table(entries, width):
+        print(line, file=stream)
     print(file=stream)
 
-    choice = _ask(ask, "target AP [q to skip]: ").lower()
-    if not choice.isdigit() or not 1 <= int(choice) <= len(entries):
-        return None
-    return entries[int(choice) - 1]
+    return _choose_target(ask, stream, color, entries)
 
 
 def _collect(
@@ -236,7 +284,9 @@ def _collect(
     iface: str,
     target: AccessPoint | None = None,
 ) -> list[str] | None:
-    argv = [name, "--iface", iface]
+    argv = [name]
+    if name != "verify-capture":
+        argv += ["--iface", iface]
 
     if name == "verify-capture":
         path = _ask(input_fn, "capture file: ")
@@ -244,6 +294,13 @@ def _collect(
             print(style("a capture file is required", "warn", enabled=color), file=stream)
             return None
         argv += ["--file", path]
+    elif name in ("handshake", "pmkid") and target is not None:
+        answer = _ask(input_fn, "force re-association? [y/N]: ").lower()
+        if answer in ("y", "yes"):
+            client = _ask(input_fn, "client MAC [broadcast]: ") or "ff:ff:ff:ff:ff:ff"
+            argv += ["--bssid", target.bssid, "--client", client]
+        duration = _ask(input_fn, "duration (s) [5]: ") or "5.0"
+        argv += ["--duration", duration]
     elif name == "deauth":
         hint = target.bssid if target is not None else None
         prompt = f"BSSID [{hint}]: " if hint else "BSSID: "
@@ -286,6 +343,7 @@ def run_menu(
         return 0
     iface = selected.iface
     target: AccessPoint | None = None
+    last_aps: list[AccessPoint] = []
 
     while True:
         _render(stream, use_color, target)
@@ -299,11 +357,38 @@ def run_menu(
                     return 0
                 iface = selected.iface
                 target = None
+                last_aps.clear()
                 continue
             if choice in ("1", "2"):
                 target = _interactive_scan(
-                    ask, stream, use_color, selected, wps_only=choice == "2"
+                    ask,
+                    stream,
+                    use_color,
+                    selected,
+                    wps_only=choice == "2",
+                    results=last_aps,
                 )
+                if target is not None and target.channel is not None:
+                    try:
+                        set_channel(selected, target.channel)
+                    except Exception as exc:
+                        print(
+                            style(f"could not set channel: {exc}", "warn", enabled=use_color),
+                            file=stream,
+                        )
+                ask("press Enter to continue... ")
+                print(file=stream)
+                continue
+            if choice == "t":
+                if not last_aps:
+                    print(
+                        style("scan first to build a target list", "warn", enabled=use_color),
+                        file=stream,
+                    )
+                    ask("press Enter to continue... ")
+                    print(file=stream)
+                    continue
+                target = _choose_target(ask, stream, use_color, last_aps)
                 if target is not None and target.channel is not None:
                     try:
                         set_channel(selected, target.channel)
@@ -317,7 +402,14 @@ def run_menu(
                 continue
             entry = next((item for item in OPTIONS if item[0] == choice), None)
             if entry is None:
-                print(style("Invalid selection.", "error", enabled=use_color), file=stream)
+                print(
+                    style(
+                        f"Invalid selection. Choose 1-{len(OPTIONS)}, t, i, or 0.",
+                        "error",
+                        enabled=use_color,
+                    ),
+                    file=stream,
+                )
                 continue
             argv = _collect(entry[1], ask, stream, use_color, iface, target)
             if argv is None:
