@@ -1,5 +1,7 @@
+import io
 import runpy
 import sys
+import types
 
 import pytest
 
@@ -11,6 +13,55 @@ def test_help_exits_zero(capsys) -> None:
         main(["--help"])
     assert exc.value.code == 0
     assert "usage:" in capsys.readouterr().out
+
+
+def test_version_flag_reports_current_version(capsys) -> None:
+    from atwa_nh.cli import main
+
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    assert "atwa-nh 1.0.0" in capsys.readouterr().out
+
+
+def test_no_args_without_tty_prints_help(monkeypatch, capsys) -> None:
+    from atwa_nh import cli
+
+    fake_sys = types.SimpleNamespace(
+        argv=["atwa-nh"],
+        stdin=types.SimpleNamespace(isatty=lambda: False),
+        stderr=io.StringIO(),
+    )
+    monkeypatch.setattr(cli, "sys", fake_sys)
+    assert cli.main() == 0
+    assert "usage:" in capsys.readouterr().out
+
+
+def test_scan_help_documents_duration_default(capsys) -> None:
+    from atwa_nh.cli import main
+
+    with pytest.raises(SystemExit):
+        main(["scan", "--help"])
+    text = capsys.readouterr().out
+    assert "default: 5.0" in text
+    assert "managed" in text.lower()
+
+
+def test_deauth_help_documents_count_default(capsys) -> None:
+    from atwa_nh.cli import main
+
+    with pytest.raises(SystemExit):
+        main(["deauth", "--help"])
+    assert "default: 1" in capsys.readouterr().out
+
+
+def test_verify_capture_reports_missing_file_friendly(capsys) -> None:
+    from atwa_nh.cli import main
+
+    assert main(["verify-capture", "--file", "/no/such/capture.pcap"]) == 2
+    err = capsys.readouterr().err
+    assert "cannot read capture file" in err
+    assert "/no/such/capture.pcap" in err
 
 
 def test_unknown_command_exits_two() -> None:
@@ -51,21 +102,32 @@ def test_iface_flag_on_every_on_air_command() -> None:
 
     extra = {
         "deauth": ["--bssid", "aa:bb:cc:dd:ee:ff", "--client", "11:22:33:44:55:66"],
-        "verify-capture": ["--file", "capture.pcap"],
     }
     for name in COMMANDS:
+        if name == "verify-capture":
+            continue
         args = build_parser().parse_args([name, "--iface", "wlan7", *extra.get(name, [])])
         assert args.iface == "wlan7"
 
 
-def test_allow_sta_flag_on_every_command() -> None:
+@pytest.mark.parametrize("extra", [["--iface", "wlan7"], ["--allow-sta"]])
+def test_verify_capture_rejects_no_op_flags(extra) -> None:
+    from atwa_nh.cli import build_parser
+
+    with pytest.raises(SystemExit) as exc:
+        build_parser().parse_args(["verify-capture", "--file", "cap.pcap", *extra])
+    assert exc.value.code == 2
+
+
+def test_allow_sta_flag_on_every_on_air_command() -> None:
     from atwa_nh.cli import COMMANDS, build_parser
 
     extra = {
         "deauth": ["--bssid", "aa:bb:cc:dd:ee:ff", "--client", "11:22:33:44:55:66"],
-        "verify-capture": ["--file", "capture.pcap"],
     }
     for name in COMMANDS:
+        if name == "verify-capture":
+            continue
         args = build_parser().parse_args([name, "--allow-sta", *extra.get(name, [])])
         assert args.allow_sta is True
 
@@ -100,6 +162,18 @@ def test_cli_import_does_not_load_command_modules() -> None:
     assert "atwa_nh.commands.scan" not in sys.modules
 
 
+def test_cli_explains_raw_socket_permission_errors(capsys) -> None:
+    from atwa_nh import cli
+
+    cli._report_error(
+        "cannot open raw socket: [Errno 1] Operation not permitted",
+        cli.CAPTURE_SOCKET_HINT,
+    )
+    err = capsys.readouterr().err
+    assert "sudo" in err
+    assert "CAP_NET_RAW" in err
+
+
 def test_cli_reports_domain_errors_without_traceback(monkeypatch, capsys) -> None:
     from atwa_nh import cli
 
@@ -109,6 +183,42 @@ def test_cli_reports_domain_errors_without_traceback(monkeypatch, capsys) -> Non
     monkeypatch.setattr(cli, "_dispatch", boom)
     assert cli.main(["scan"]) == 2
     assert "error: wlan0 is the Android STA interface" in capsys.readouterr().err
+
+
+def test_scan_command_renders_bordered_table(capsys) -> None:
+    from atwa_nh.cli import build_parser
+    from atwa_nh.commands import scan as scan_command
+    from atwa_nh.models import AccessPoint
+
+    cap = types.SimpleNamespace(iface="wlan1", current_mode="managed")
+    aps = [
+        AccessPoint(
+            bssid="aa:bb:cc:dd:ee:01", ssid="Home", channel=6,
+            security="WPA2", signal=-42,
+        )
+    ]
+
+    args = build_parser().parse_args(["scan", "--iface", "wlan1", "--managed"])
+    assert scan_command.main(args, detect=lambda _: cap, managed_scan=lambda _: aps) == 0
+    out = capsys.readouterr().out
+    assert "┌" in out and "└" in out
+    assert "BSSID" in out and "Home" in out and "\t" not in out
+
+
+def test_capture_commands_accept_optional_trigger_target() -> None:
+    from atwa_nh.cli import build_parser
+
+    parser = build_parser()
+    for name in ("handshake", "pmkid"):
+        args = parser.parse_args(
+            [name, "--iface", "wlan1", "--duration", "6", "--bssid", "aa:bb:cc:dd:ee:01"]
+        )
+        assert args.bssid == "aa:bb:cc:dd:ee:01"
+        assert args.client is None
+        args = parser.parse_args(
+            [name, "--bssid", "aa:bb:cc:dd:ee:01", "--client", "11:22:33:44:55:66"]
+        )
+        assert args.client == "11:22:33:44:55:66"
 
 
 def test_module_entrypoint_invokes_cli_main(monkeypatch) -> None:

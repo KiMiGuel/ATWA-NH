@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import struct
 import subprocess
+import threading
 import time
 from typing import Callable
 
@@ -35,9 +36,10 @@ def _freq_to_channel(freq: int) -> int | None:
     return None
 
 
-def scan_managed(iface: str) -> list[AccessPoint]:
+def scan_managed(iface: str, run_iw=None) -> list[AccessPoint]:
+    run_iw = _run_iw if run_iw is None else run_iw
     try:
-        output = _run_iw(iface).stdout or ""
+        output = run_iw(iface).stdout or ""
     except (OSError, subprocess.TimeoutExpired):
         return []
 
@@ -64,6 +66,7 @@ def scan_managed(iface: str) -> list[AccessPoint]:
         ssid: str | None = None
         channel: int | None = None
         rsn = wpa = privacy = False
+        wps: str | None = None
         for line in block:
             s = line.strip()
             if s.startswith("freq:"):
@@ -90,6 +93,8 @@ def scan_managed(iface: str) -> list[AccessPoint]:
                 rsn = True
             elif s.startswith("WPA:"):
                 wpa = True
+            elif s.startswith("WPS:"):
+                wps = "enabled"
         if channel is None and frequency is not None:
             channel = _freq_to_channel(frequency)
         security = (
@@ -102,6 +107,7 @@ def scan_managed(iface: str) -> list[AccessPoint]:
                 channel=channel,
                 security=security,
                 signal=signal,
+                wps=wps,
                 beacon_count=1,
                 first_seen=now,
                 last_seen=now,
@@ -148,7 +154,8 @@ def parse_beacon(raw: bytes) -> AccessPoint | None:
             ssid = value.decode("utf-8", "replace") if value else None
         elif ie.id == 3 and value and channel is None:
             channel = value[0]
-        elif ie.id == 4:
+        elif ie.id == 221 and value.startswith(b"\x00\x50\xf2\x04"):
+            # WPS lives in a vendor-specific IE, not in IE 4 (FH parameters).
             wps = "enabled"
         elif ie.id == 48:
             rsn = True
@@ -170,12 +177,23 @@ def parse_beacon(raw: bytes) -> AccessPoint | None:
     )
 
 
-def _sniff_frames(iface: str, on_frame, duration: float, stop=None) -> None:
-    from .rawsock import sniff_frames
+def _stream(iface: str):
+    """Open the single raw socket used for a whole scan."""
+    from .rawsock import packet_socket
 
-    sniff_frames(iface, on_frame, duration, stop=stop)
+    return packet_socket(iface)
 
 
+def _sniff_frames(iface: str, on_frame, duration: float, stop=None, sock=None) -> None:
+    from . import rawsock
+
+    if sock is None:
+        rawsock.sniff_frames(iface, on_frame, duration, stop=stop)
+    else:
+        rawsock.read_frames(sock, duration, on_frame, stop=stop)
+
+
+MAX_EAPOL_FRAMES = 256
 EAPOL_ETHERTYPE = b"\x88\x8e"
 LLC_SNAP_EAPOL = b"\xaa\xaa\x03\x00\x00\x00" + EAPOL_ETHERTYPE
 
@@ -225,6 +243,11 @@ def scan_monitor(
     on_ap: Callable[[AccessPoint], None] | None = None,
     hop: bool = True,
     stop: Callable[[], bool] | None = None,
+    *,
+    stream=None,
+    channel_setter=None,
+    sniffer=None,
+    clock=None,
 ) -> list[AccessPoint]:
     """Sniff beacons for *dwell_s* seconds.
 
@@ -234,6 +257,10 @@ def scan_monitor(
     so the dwell time covers more than the current channel. *stop* can end the
     capture early.
     """
+    stream = _stream if stream is None else stream
+    channel_setter = set_channel if channel_setter is None else channel_setter
+    sniffer = _sniff_frames if sniffer is None else sniffer
+    clock = time.monotonic if clock is None else clock
     aps: dict[str, AccessPoint] = {}
 
     def on_frame(raw: bytes) -> None:
@@ -249,34 +276,46 @@ def scan_monitor(
 
     channels = _scan_channels(cap) if hop else []
     if not channels:
-        _sniff_frames(cap.iface, on_frame, dwell_s, stop=stop)
+        with stream(cap.iface) as sock:
+            sniffer(cap.iface, on_frame, dwell_s, stop=stop, sock=sock)
         return sort_by_signal(aps.values())
 
-    deadline = time.monotonic() + max(float(dwell_s), 0.0)
+    deadline = clock() + max(float(dwell_s), 0.0)
     per_channel = max(MIN_CHANNEL_DWELL, dwell_s / (len(channels) * 2))
-    while not stopped() and time.monotonic() < deadline:
-        for channel in channels:
-            if stopped():
-                break
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            try:
-                set_channel(cap, channel)
-            except Exception:
-                pass
-            _sniff_frames(cap.iface, on_frame, min(per_channel, remaining), stop=stop)
+    with stream(cap.iface) as sock:
+        while not stopped() and clock() < deadline:
+            for channel in channels:
+                if stopped():
+                    break
+                remaining = deadline - clock()
+                if remaining <= 0:
+                    break
+                try:
+                    channel_setter(cap, channel)
+                except Exception:
+                    pass
+                sniffer(
+                    cap.iface,
+                    on_frame,
+                    min(per_channel, remaining),
+                    stop=stop,
+                    sock=sock,
+                )
     return sort_by_signal(aps.values())
 
 
-def eapol_hunt(cap: Capability, duration: float) -> list[bytes]:
+def eapol_hunt(cap: Capability, duration: float, sniff=None) -> list[bytes]:
+    sniff = _sniff_frames if sniff is None else sniff
     found: list[bytes] = []
+    full = threading.Event()
 
     def on_frame(raw: bytes) -> None:
-        if is_eapol_frame(raw):
+        if len(found) < MAX_EAPOL_FRAMES and is_eapol_frame(raw):
             found.append(raw)
+            if len(found) >= MAX_EAPOL_FRAMES:
+                full.set()
 
-    _sniff_frames(cap.iface, on_frame, duration)
+    sniff(cap.iface, on_frame, duration, stop=full.is_set)
     return found
 
 

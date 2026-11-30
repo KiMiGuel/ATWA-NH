@@ -36,6 +36,19 @@ def _device(monkeypatch, caps) -> None:
     monkeypatch.setattr(menu, "set_monitor", lambda cap: None)
 
 
+def test_style_supports_bold_and_dim() -> None:
+    from atwa_nh import theme
+
+    assert (
+        theme.style("Title", "accent", enabled=True, bold=True)
+        == "\x1b[1m\x1b[38;2;0;229;255mTitle\x1b[0m"
+    )
+    assert (
+        theme.style("dim", "border_dim", enabled=True, dim=True)
+        == "\x1b[2m\x1b[38;2;92;122;148mdim\x1b[0m"
+    )
+
+
 def test_theme_uses_atwa_ng_palette_and_respects_no_color(monkeypatch) -> None:
     from atwa_nh import theme
 
@@ -57,8 +70,21 @@ def test_menu_starts_with_interface_chooser(monkeypatch) -> None:
     assert "interface selection" in text
     assert "wlan1" in text and "monitor" in text
     assert "1)" in text and "7)" in text and "0)" in text
-    assert "Scan access points" in text
+    assert "Scan and choose a target" in text
+    assert "Find WPS networks" in text
     assert "\x1b[38;2;51;187;255m" in text
+    assert "\x1b[1m" in text
+
+
+def test_menu_labels_distinguish_interactive_scans(monkeypatch) -> None:
+    from atwa_nh import menu
+
+    _device(monkeypatch, [_cap("wlan1")])
+    out = io.StringIO()
+    menu.run_menu(input_fn=_inputs("1", "0"), output=out, color=False)
+    text = out.getvalue()
+    assert "Scan and choose a target" in text
+    assert "Find WPS networks" in text
 
 
 def test_menu_renders_plain_text_when_color_disabled(monkeypatch) -> None:
@@ -111,13 +137,81 @@ def test_menu_collects_deauth_arguments(monkeypatch) -> None:
     ]
 
 
+def test_menu_collects_handshake_trigger_when_target_set() -> None:
+    from atwa_nh import menu
+    from atwa_nh.models import AccessPoint
+
+    target = AccessPoint(bssid="aa:bb:cc:dd:ee:01", ssid="Home", channel=6)
+    argv = menu._collect(
+        "handshake",
+        _inputs("y", "11:22:33:44:55:66", "5"),
+        io.StringIO(),
+        color=False,
+        iface="wlan1",
+        target=target,
+    )
+
+    assert argv is not None
+    assert "--bssid" in argv and "aa:bb:cc:dd:ee:01" in argv
+    assert "--client" in argv and "11:22:33:44:55:66" in argv
+    assert "--duration" in argv and "5" in argv
+
+
+def test_menu_handshake_stays_passive_when_trigger_declined() -> None:
+    from atwa_nh import menu
+    from atwa_nh.models import AccessPoint
+
+    target = AccessPoint(bssid="aa:bb:cc:dd:ee:01", ssid="Home", channel=6)
+    argv = menu._collect(
+        "handshake", _inputs("n", "5"), io.StringIO(), color=False,
+        iface="wlan1", target=target,
+    )
+
+    assert argv is not None
+    assert "--bssid" not in argv
+    assert "--duration" in argv
+
+
 def test_menu_rejects_invalid_selection(monkeypatch) -> None:
     from atwa_nh import menu
 
     _device(monkeypatch, [_cap("wlan1")])
     out = io.StringIO()
     menu.run_menu(input_fn=_inputs("1", "99", "0"), output=out, color=False)
-    assert "Invalid selection" in out.getvalue()
+    text = out.getvalue()
+    assert "Invalid selection" in text
+    assert "Choose 1-7, t, i, or 0." in text
+
+
+def test_menu_target_line_truncates_to_terminal_width(monkeypatch) -> None:
+    from atwa_nh import menu
+    from atwa_nh.models import AccessPoint
+
+    monkeypatch.setattr(
+        "shutil.get_terminal_size",
+        lambda *args: types.SimpleNamespace(columns=40, lines=24),
+    )
+    ap = AccessPoint(
+        bssid="aa:bb:cc:dd:ee:ff",
+        ssid="A" * 60,
+        channel=6,
+        security="WPA2",
+        signal=-35,
+    )
+    out = io.StringIO()
+    menu._render(out, color=False, target=ap)
+    assert all(len(line) <= 40 for line in out.getvalue().splitlines())
+
+
+def test_menu_verify_capture_omits_iface(monkeypatch) -> None:
+    from atwa_nh import menu
+
+    _device(monkeypatch, [_cap("wlan1")])
+    seen: list[list[str]] = []
+    monkeypatch.setattr(menu.cli, "main", lambda argv: seen.append(argv) or 0)
+    out = io.StringIO()
+    menu.run_menu(input_fn=_inputs("1", "7", "cap.pcap", "", "0"), output=out, color=False)
+    assert seen == [["verify-capture", "--file", "cap.pcap"]]
 
 
 def test_menu_eof_exits_cleanly(monkeypatch) -> None:
@@ -144,7 +238,8 @@ def test_interactive_scan_returns_chosen_target(monkeypatch) -> None:
     )
     assert selected is ap
     assert "aa:bb:cc:dd:ee:01" in out.getvalue()
-    assert " 1)" in out.getvalue()
+    assert "┌" in out.getvalue() and "└" in out.getvalue()
+    assert any("1)" in line and "aa:bb:cc:dd:ee:01" in line for line in out.getvalue().splitlines())
 
 
 def test_interactive_scan_lists_strongest_target_first(monkeypatch) -> None:
@@ -163,7 +258,7 @@ def test_interactive_scan_lists_strongest_target_first(monkeypatch) -> None:
     chosen = menu._interactive_scan(
         _inputs("", "1"), out, color=False, cap=_cap("wlan1", current_mode="monitor")
     )
-    lines = [line for line in out.getvalue().splitlines() if line.startswith(" 1)")]
+    lines = [line for line in out.getvalue().splitlines() if "Strong" in line or "Weak" in line]
     assert lines and "Strong" in lines[0] and "-35 dBm" in lines[0]
     assert chosen is strong
 
@@ -206,6 +301,52 @@ def test_interactive_scan_can_skip_target(monkeypatch) -> None:
         _inputs("", "q"), out, color=False, cap=_cap("wlan1", current_mode="monitor")
     )
     assert selected is None
+
+
+def test_interactive_scan_reprompts_on_out_of_range_target(monkeypatch) -> None:
+    from atwa_nh import menu
+    from atwa_nh.models import AccessPoint
+
+    first = AccessPoint(bssid="aa:bb:cc:dd:ee:01", ssid="First", channel=1)
+    second = AccessPoint(bssid="aa:bb:cc:dd:ee:02", ssid="Second", channel=6)
+    monkeypatch.setattr(
+        menu,
+        "scan_monitor",
+        lambda cap, duration, on_ap=None, hop=True, stop=None: (on_ap(first), on_ap(second)),
+    )
+    out = io.StringIO()
+    selected = menu._interactive_scan(
+        _inputs("", "9", "2"), out, color=False, cap=_cap("wlan1", current_mode="monitor")
+    )
+    assert selected is second
+    assert "Invalid target. Choose 1-2 or q to skip." in out.getvalue()
+
+
+def test_menu_t_option_chooses_any_target_from_last_scan(monkeypatch) -> None:
+    from atwa_nh import menu
+    from atwa_nh.models import AccessPoint
+
+    aps = [
+        AccessPoint(bssid=f"aa:bb:cc:dd:ee:{i:02x}", ssid=f"Net-{i}", channel=i)
+        for i in range(1, 13)
+    ]
+    _device(monkeypatch, [_cap("wlan1", current_mode="monitor")])
+    monkeypatch.setattr(
+        menu,
+        "scan_monitor",
+        lambda cap, duration, on_ap=None, hop=True, stop=None: [on_ap(ap) for ap in aps],
+    )
+    monkeypatch.setattr(menu, "set_channel", lambda cap, channel: None)
+    monkeypatch.setattr(menu.cli, "main", lambda argv: 0)
+    out = io.StringIO()
+    menu.run_menu(
+        input_fn=_inputs("1", "1", "", "11", "", "t", "3", "0"),
+        output=out,
+        color=False,
+    )
+    text = out.getvalue()
+    assert "Net-11" in text
+    assert "Target: Net-3 [aa:bb:cc:dd:ee:03]" in text
 
 
 def test_menu_scan_target_prefills_deauth(monkeypatch) -> None:
