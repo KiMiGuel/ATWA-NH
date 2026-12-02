@@ -1,3 +1,4 @@
+import importlib.metadata
 import io
 import runpy
 import sys
@@ -21,7 +22,8 @@ def test_version_flag_reports_current_version(capsys) -> None:
     with pytest.raises(SystemExit) as exc:
         main(["--version"])
     assert exc.value.code == 0
-    assert "atwa-nh 1.1" in capsys.readouterr().out
+    expected = importlib.metadata.version("atwa-nh")
+    assert f"atwa-nh {expected}" in capsys.readouterr().out
 
 
 def test_no_args_without_tty_prints_help(monkeypatch, capsys) -> None:
