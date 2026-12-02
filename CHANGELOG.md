@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.1] - 2026-12-02
+
+Renumbered from 1.0.1 (versioning drops the zero patch segment). Same code as 1.0.1.
+
 ## [1.0.1] - 2026-11-29
 
 ### Fixed
