@@ -64,6 +64,8 @@ jobs:
 
       - name: Publish
         uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
 
   release:
     name: GitHub Release
@@ -88,7 +90,9 @@ jobs:
         run: |
           VERSION="${TAG#v}"
           awk -v v="$VERSION" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md > notes.md
-          if [ -s notes.md ]; then
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          elif [ -s notes.md ]; then
             gh release create "$TAG" dist/* --verify-tag --title "ATWA-NH $TAG" --notes-file notes.md
           else
             gh release create "$TAG" dist/* --verify-tag --title "ATWA-NH $TAG" --generate-notes
