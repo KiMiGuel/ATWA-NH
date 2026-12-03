@@ -204,10 +204,14 @@ class RegistrarAttack:
             return _NO_REPLY
         if self._is_locked(m1):
             return _LOCKED
+        if messages.message_type(m1) != messages.M1:
+            return _NO_REPLY  # e.g. a beacon's WPS IE, not an EAP-WSC M1
         a1 = messages.decode_attrs(m1)
-        pke = a1[messages.ATTR_PUBLIC_KEY]
-        n1 = a1[messages.ATTR_ENROLLEE_NONCE]
-        enrollee_mac = a1[messages.ATTR_MAC_ADDR]
+        pke = a1.get(messages.ATTR_PUBLIC_KEY)
+        n1 = a1.get(messages.ATTR_ENROLLEE_NONCE)
+        enrollee_mac = a1.get(messages.ATTR_MAC_ADDR)
+        if pke is None or n1 is None or enrollee_mac is None:
+            return _NO_REPLY  # malformed/partial M1
 
         shared = crypto.dh_shared_secret(priv, pke)
         authkey, kwk, _ = crypto.derive_keys(shared, n1, enrollee_mac, n2)
