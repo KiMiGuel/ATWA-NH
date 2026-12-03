@@ -35,10 +35,10 @@ _SBOX = bytes.fromhex(
     "e1f8981169d98e949b1e87e9ce5528df"
     "8ca1890dbfe6426841992d0fb054bb16"
 )
-_INV_SBOX = bytearray(256)
+_inv_sbox = bytearray(256)
 for _i, _v in enumerate(_SBOX):
-    _INV_SBOX[_v] = _i
-_INV_SBOX = bytes(_INV_SBOX)
+    _inv_sbox[_v] = _i
+_INV_SBOX = bytes(_inv_sbox)
 
 _RCON = (0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1B, 0x36)
 
