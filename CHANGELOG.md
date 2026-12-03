@@ -1,5 +1,24 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- **WPS PIN attack rebuilt as a real WSC implementation.** The previous
+  `wps.py` was a non-functional scaffold (it never read AP replies and did no
+  crypto). Replaced with an in-house, stdlib-only `wps/` package: vendored
+  pure-Python AES-128-CBC (FIPS-vector tested), WSC crypto (DH MODP group 5,
+  HMAC-SHA256 KDF, key derivation, E/R-hash, encrypted settings), a strict
+  WSC message codec, the 11000-entry PIN keyspace with half-confirmation, and
+  an external-registrar state machine — all unit-tested end-to-end against a
+  scripted enrollee. No new dependencies; installs on NetHunter ARM.
+
+### Notes
+- The live on-air transport (association + EAPOL injection) is **experimental
+  and unverified**: it has not yet been confirmed cracking a real router on
+  NetHunter hardware. The `wps-attack` command says so at runtime. This is
+  explicitly not yet a finished, verified PIN cracker — the crypto/protocol
+  core is proven in CI; the hardware path is a pending spike.
+
 ## [1.6] - 2026-12-03
 
 ### Fixed

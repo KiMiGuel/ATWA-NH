@@ -60,6 +60,11 @@ def main(args: argparse.Namespace) -> int:
         return 1
 
     print(
+        "[experimental] live WPS attack is unverified on this hardware; "
+        "the crypto/protocol core is tested, the on-air transport is not",
+        file=sys.stderr,
+    )
+    print(
         f"[info] attacking {args.bssid} on {cap.iface} "
         f"({len(pins)} PIN(s), {args.duration:.0f}s)",
         file=sys.stderr,
