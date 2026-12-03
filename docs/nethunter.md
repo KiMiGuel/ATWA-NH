@@ -14,9 +14,13 @@ the ARM64 Kali chroot from NetHunter Terminal or from a Custom Command.
 Inside the chroot, install from PyPI:
 
 ```sh
-python3 -m pip install atwa-nh
+python3 -m pip install atwa-nh==1.1
 atwa-nh --help
 ```
+
+Kali enforces PEP 668 (externally-managed environment). If `pip` refuses with
+`externally-managed-environment`, use `--break-system-packages` (system-wide),
+`--user` (user site only), or a `python3 -m venv` instead.
 
 This creates `atwa-nh` and installs `dpkt` (radiotap / 802.11 decoding) and
 `pyroute2` (interface discovery and monitor-mode control via nl80211). Capture
@@ -33,6 +37,8 @@ sh install.sh
 
 The installer copies `atwa_nh` into the chroot's site-packages. It needs `dpkt`
 and `pyroute2` installed first and does not write to `/system` or `/sdcard`.
+Writing to system site-packages requires root — use `sudo sh install.sh` or
+`sh install.sh --user` for a user-site install.
 
 ## 2. Find your adapter
 
@@ -87,6 +93,14 @@ In the NetHunter app, add a **Custom Command** with this line:
 
 ```sh
 /usr/bin/python3 -m atwa_nh scan --iface wlan1
+```
+
+`/usr/bin/python3` must be able to import `atwa_nh` (a system-site install). If
+you installed to user site (`--user`) or a venv, use the `atwa-nh` command
+directly instead, since it resolves `PATH` for you:
+
+```sh
+atwa-nh scan --iface wlan1
 ```
 
 Use the absolute module path — the app does not inherit the chroot's `PATH`.

@@ -28,7 +28,18 @@ No GUI. No password cracking. No vendored x86 binaries.
 **1. Install inside the Kali chroot**
 
 ```sh
-python3 -m pip install atwa-nh
+python3 -m pip install atwa-nh==1.1
+```
+
+Kali enforces PEP 668 (externally-managed environment). If `pip` refuses with
+`externally-managed-environment`, use one of:
+
+```sh
+python3 -m pip install --break-system-packages atwa-nh==1.1   # system-wide
+# or
+python3 -m pip install --user atwa-nh==1.1                     # user site only
+# or
+python3 -m venv venv && venv/bin/pip install atwa-nh==1.1      # isolated venv
 ```
 
 This creates the `atwa-nh` command and installs `dpkt` (radiotap / 802.11
@@ -45,7 +56,8 @@ sh install.sh
 
 The source installer copies `atwa_nh` into the chroot's site-packages. It needs
 `dpkt` and `pyroute2` installed first and writes nothing to `/system` or
-`/sdcard`.
+`/sdcard`. Writing to system site-packages requires root — use `sudo sh
+install.sh` or `sh install.sh --user` for a user-site install.
 
 **2. Check it works**
 
@@ -80,6 +92,14 @@ the app does not inherit the chroot's `PATH`:
 
 ```sh
 /usr/bin/python3 -m atwa_nh scan --iface wlan1
+```
+
+`/usr/bin/python3` must be able to import `atwa_nh` (a system-site install). If
+you installed to user site (`--user`) or a venv, use the `atwa-nh` command
+directly instead, since it resolves `PATH` for you:
+
+```sh
+atwa-nh scan --iface wlan1
 ```
 
 Replace `wlan1` with the adapter reported by the capability probe. See
@@ -137,6 +157,9 @@ Injection is gated on the adapter's `frame` nl80211 command. Captures land in
 chroot.
 
 ## Tests
+
+Tests are developer-only and not included in end-user clones. To run them,
+clone the full dev tree and use:
 
 ```sh
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/ -q
