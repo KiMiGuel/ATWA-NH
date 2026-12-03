@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "atwa-nh"
-version = "0.1.2"
+version = "1.5"
 description = "ATWA-NG for NetHunter: lightweight CLI-only WiFi test suite for Kali NetHunter"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -21,7 +21,8 @@ classifiers = [
   "Topic :: Security",
 ]
 dependencies = [
-  "scapy>=2.5",
+  "dpkt>=1.9",
+  "pyroute2>=0.9",
 ]
 
 [project.scripts]

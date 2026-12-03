@@ -107,7 +107,8 @@ def test_cli_reports_domain_errors_without_traceback(monkeypatch, capsys) -> Non
         raise cli.UnsupportedInterfaceError("wlan0 is the Android STA interface")
 
     monkeypatch.setattr(cli, "_dispatch", boom)
-    assert cli.main(["scan"]) == 2
+    # Domain/device failures are exit 1; argparse misuse stays at 2.
+    assert cli.main(["scan"]) == 1
     assert "error: wlan0 is the Android STA interface" in capsys.readouterr().err
 
 

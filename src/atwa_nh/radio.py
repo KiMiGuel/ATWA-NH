@@ -10,6 +10,10 @@ IW = "/usr/sbin/iw"
 IP = "/usr/sbin/ip"
 ANDROID_STA_IFACE = "wlan0"
 
+# Prefer pyroute2/nl80211 when it is importable and usable. Tests set this to
+# False to exercise the iw/ip path directly.
+USE_NETLINK = True
+
 
 class UnsupportedInterfaceError(ValueError):
     """The requested interface cannot be used for monitor-mode work."""
@@ -114,6 +118,54 @@ def _capability(
     return Capability(iface, phy, modes, bands, "frame" in commands, current_mode)
 
 
+def _inventory() -> tuple[dict[str, tuple[str, str]], dict[str, dict[str, object]]]:
+    """Return the ``iw dev`` and ``iw list`` views of every wireless device."""
+    if USE_NETLINK:
+        try:
+            from . import netlink
+
+            return netlink.inventory()
+        except ImportError:
+            pass
+        except Exception:
+            # A stale pyroute2 or an old kernel can fail even when importable;
+            # fall through to the tools that match the kernel API version.
+            pass
+
+    missing = check_deps()
+    if missing:
+        raise MissingDependenciesError("missing required binaries: " + ", ".join(missing))
+
+    dev_info = _parse_dev(_run([IW, "dev"]))
+    wiphys = _parse_wiphys(_run([IW, "list"]))
+    return dev_info, wiphys
+
+
+def _empty_info() -> dict[str, set[str]]:
+    return {"modes": set(), "commands": set(), "bands": set()}
+
+
+def list_interfaces(allow_sta: bool = False) -> list[Capability]:
+    """Return every wireless interface together with its capabilities.
+
+    Unlike :func:`detect_iface`, this does not filter to monitor-capable
+    devices: a chooser needs the full inventory so it can show why an adapter
+    is unusable. The protected Android STA interface is omitted unless
+    ``allow_sta`` is set.
+    """
+    dev_info, wiphys = _inventory()
+    caps: list[Capability] = []
+    for iface in sorted(dev_info):
+        if iface == ANDROID_STA_IFACE and not allow_sta:
+            continue
+        phy, mode = dev_info[iface]
+        info = wiphys.get(phy)
+        if info is None:
+            info = _empty_info()
+        caps.append(_capability(iface, phy, info, mode))
+    return caps
+
+
 def detect_iface(preferred: str | None = None, allow_sta: bool = False) -> Capability:
     """Detect a monitor-capable interface.
 
@@ -121,14 +173,9 @@ def detect_iface(preferred: str | None = None, allow_sta: bool = False) -> Capab
     may name their STA interface differently, so capability is the real gate:
     an interface is usable only when its PHY supports monitor mode.
     """
-    missing = check_deps()
-    if missing:
-        raise MissingDependenciesError("missing required binaries: " + ", ".join(missing))
-
-    dev_info = _parse_dev(_run([IW, "dev"]))
+    dev_info, wiphys = _inventory()
     mapping = {iface: phy for iface, (phy, _) in dev_info.items()}
     modes = {iface: mode for iface, (_, mode) in dev_info.items()}
-    wiphys = _parse_wiphys(_run([IW, "list"]))
 
     if preferred is not None:
         if preferred == ANDROID_STA_IFACE and not allow_sta:
@@ -148,16 +195,30 @@ def detect_iface(preferred: str | None = None, allow_sta: bool = False) -> Capab
     raise UnsupportedInterfaceError("no monitor-capable interface found")
 
 
-def set_monitor(cap: Capability) -> None:
+def _set_mode(cap: Capability, mode: str) -> None:
+    if USE_NETLINK:
+        try:
+            from . import netlink
+
+            netlink.set_link(cap.iface, "down")
+            netlink.set_type(cap.iface, mode)
+            netlink.set_link(cap.iface, "up")
+            return
+        except ImportError:
+            pass
+        except Exception:
+            pass
     _run([IP, "link", "set", cap.iface, "down"])
-    _run([IW, "dev", cap.iface, "set", "type", "monitor"])
+    _run([IW, "dev", cap.iface, "set", "type", mode])
     _run([IP, "link", "set", cap.iface, "up"])
+
+
+def set_monitor(cap: Capability) -> None:
+    _set_mode(cap, "monitor")
 
 
 def restore_managed(cap: Capability) -> None:
-    _run([IP, "link", "set", cap.iface, "down"])
-    _run([IW, "dev", cap.iface, "set", "type", "managed"])
-    _run([IP, "link", "set", cap.iface, "up"])
+    _set_mode(cap, "managed")
 
 
 def set_channel(cap: Capability, channel: int) -> None:

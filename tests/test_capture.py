@@ -52,7 +52,7 @@ def test_deauth_raises_when_injection_unsupported(monkeypatch) -> None:
     from atwa_nh import capture
 
     sent = []
-    monkeypatch.setattr(capture, "_send_frame", lambda iface, frame: sent.append(frame))
+    monkeypatch.setattr(capture, "_send_frame", lambda iface, frame, verbose=0: sent.append(frame))
     with pytest.raises(capture.InjectionUnsupportedError):
         capture.deauth(_cap(False), "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66")
     assert sent == []
@@ -62,7 +62,7 @@ def test_deauth_sends_frames_on_selected_adapter(monkeypatch) -> None:
     from atwa_nh import capture
 
     sent = []
-    monkeypatch.setattr(capture, "_send_frame", lambda iface, frame: sent.append((iface, frame)))
+    monkeypatch.setattr(capture, "_send_frame", lambda iface, frame, verbose=0: sent.append((iface, frame)))
     capture.deauth(_cap(True), "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66", count=2)
     assert len(sent) == 2
     assert all(iface == "wlan1" for iface, _ in sent)
@@ -95,7 +95,7 @@ def test_deauth_returns_fail_closed_result(monkeypatch) -> None:
     from atwa_nh import capture
 
     sent: list[bytes] = []
-    monkeypatch.setattr(capture, "_send_frame", lambda iface, frame: sent.append(frame))
+    monkeypatch.setattr(capture, "_send_frame", lambda iface, frame, verbose=0: sent.append(frame))
     result = capture.deauth(_cap(True), "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66")
     assert result.sent == 1
     assert result.verified is False
