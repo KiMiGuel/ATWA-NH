@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import re
+import struct
 import subprocess
+import sys
 import time
+from typing import Callable
+
+import dpkt
+from dpkt import ieee80211
 
 from .models import AccessPoint
-from .radio import Capability, IW
+from .radio import Capability, IW, set_channel
 from .radiotap import parse_radiotap
 
 
@@ -113,11 +120,20 @@ def _strip_radiotap(raw: bytes) -> bytes:
 def parse_beacon(raw: bytes) -> AccessPoint | None:
     info = parse_radiotap(raw)
     frame = raw[info.length :] if info is not None else raw
-    if len(frame) < 36 or frame[0] & 0x0C != 0 or (frame[0] >> 4) & 0x0F not in (0x08, 0x05):
+    try:
+        # dpkt stops its IE loop when exactly four bytes remain, which hides a
+        # final RSN/WPA IE on short frames. A small pad keeps it visible.
+        dot = ieee80211.IEEE80211(frame + b"\x00" * 4)
+    except (dpkt.NeedData, dpkt.UnpackError, dpkt.Error, IndexError, struct.error, ValueError):
         return None
-    bssid = ":".join(f"{byte:02x}" for byte in frame[10:16])
-    capability = int.from_bytes(frame[34:36], "little")
-    privacy = bool(capability & 0x10)
+    if dot.type != 0 or dot.subtype not in (0x08, 0x05):
+        return None
+    mgmt = getattr(dot, "mgmt", None)
+    beacon = getattr(dot, "beacon", None) or getattr(dot, "probe_resp", None)
+    if mgmt is None or beacon is None:
+        return None
+    bssid = ":".join(f"{byte:02x}" for byte in mgmt.bssid)
+    privacy = bool(beacon.capability & 0x10)
 
     ssid: str | None = None
     channel: int | None = None
@@ -128,21 +144,18 @@ def parse_beacon(raw: bytes) -> AccessPoint | None:
         signal = info.signal
     wps: str | None = None
     rsn = wpa = False
-    offset = 36
-    while offset + 2 <= len(frame):
-        ie_id, ie_len = frame[offset], frame[offset + 1]
-        value = frame[offset + 2 : offset + 2 + ie_len]
-        if ie_id == 0:
+    for ie in getattr(dot, "ies", []):
+        value = ie.data
+        if ie.id == 0:
             ssid = value.decode("utf-8", "replace") if value else None
-        elif ie_id == 3 and value and channel is None:
+        elif ie.id == 3 and value and channel is None:
             channel = value[0]
-        elif ie_id == 4:
+        elif ie.id == 4:
             wps = "enabled"
-        elif ie_id == 48:
+        elif ie.id == 48:
             rsn = True
-        elif ie_id == 221 and value.startswith(b"\x00\x50\xf2\x01"):
+        elif ie.id == 221 and value.startswith(b"\x00\x50\xf2\x01"):
             wpa = True
-        offset += 2 + ie_len
 
     security = "WPA2" if rsn else "WPA" if wpa else "WEP" if privacy else "open"
     now = time.time()
@@ -159,30 +172,236 @@ def parse_beacon(raw: bytes) -> AccessPoint | None:
     )
 
 
-def _sniff_frames(iface: str, on_frame, duration: float) -> None:
-    from scapy.sendrecv import sniff
+def _is_unicast_mac(mac: str) -> bool:
+    """True if the MAC is unicast (not broadcast/multicast)."""
+    try:
+        first_byte = int(mac.split(":")[0], 16)
+    except (ValueError, IndexError):
+        return False
+    return first_byte % 2 == 0 and mac != "ff:ff:ff:ff:ff:ff"
 
-    sniff(iface=iface, prn=lambda packet: on_frame(bytes(packet)), timeout=duration)
+
+def parse_data_clients(raw: bytes) -> tuple[str, set[str]] | None:
+    """Extract ``(bssid, {client_macs})`` from an 802.11 data frame.
+
+    Looks at data frames (type 2) and treats Addr3 as the BSSID.  Any
+    unicast, non-broadcast MAC in Addr1 or Addr2 that is not the BSSID
+    itself is reported as an associated client.  This catches most
+    infrastructure-mode client<->AP traffic.
+    """
+    body = _strip_radiotap(raw)
+    if len(body) < 24:
+        return None
+    fc = body[0] | (body[1] << 8)
+    if (fc >> 2) & 0x3 != 2:  # not a data frame
+        return None
+    addr1 = ":".join(f"{b:02x}" for b in body[4:10])
+    addr2 = ":".join(f"{b:02x}" for b in body[10:16])
+    addr3 = ":".join(f"{b:02x}" for b in body[16:22])
+    if not _is_unicast_mac(addr3):
+        return None
+    clients: set[str] = set()
+    for mac in (addr1, addr2):
+        if _is_unicast_mac(mac) and mac != addr3:
+            clients.add(mac)
+    return addr3, clients
 
 
-def scan_monitor(cap: Capability, dwell_s: float) -> list[AccessPoint]:
+def _sniff_frames(iface: str, on_frame, duration: float, stop=None) -> None:
+    from .rawsock import sniff_frames
+
+    sniff_frames(iface, on_frame, duration, stop=stop)
+
+
+def sort_by_signal(aps) -> list[AccessPoint]:
+    """Strongest signal first; unknown signals last, BSSID breaks ties."""
+    return sorted(
+        aps,
+        key=lambda ap: (ap.signal is None, -(ap.signal or 0), ap.bssid),
+    )
+
+
+CHANNELS_2G = (1, 6, 11, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13)
+CHANNELS_5G = (36, 44, 52, 60, 100, 108, 116, 124, 132, 140, 149, 157, 165)
+MIN_CHANNEL_DWELL = 0.25
+
+_CHANNEL_RANGE_RE = re.compile(r"^(\d+)(?:-(\d+))?$")
+
+
+def parse_channel_range(value: str) -> list[int]:
+    """Parse a channel spec like ``'1,6,11'`` or ``'1-7,11'`` into a channel list.
+
+    Raises :class:`ValueError` on malformed input so the CLI can surface a
+    clear error instead of silently scanning nothing.
+    """
+    value = value.strip()
+    if not value:
+        raise ValueError(f"invalid channel spec: {value!r}")
+    channels: list[int] = []
+    for part in value.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        match = _CHANNEL_RANGE_RE.match(part)
+        if not match:
+            raise ValueError(f"invalid channel spec: {value!r}")
+        start = int(match.group(1))
+        end = int(match.group(2)) if match.group(2) else start
+        if start < 1 or end > 165 or start > end:
+            raise ValueError(f"invalid channel range: {part!r}")
+        channels.extend(range(start, end + 1))
+    # Dedupe while preserving order.
+    seen: set[int] = set()
+    result: list[int] = []
+    for ch in channels:
+        if ch not in seen:
+            seen.add(ch)
+            result.append(ch)
+    return result
+
+
+def channels_for_band(band: str) -> list[int]:
+    """Return channels for a band: ``'2.4GHz'``, ``'5GHz'``, or ``'Both'``."""
+    if band == "2.4GHz":
+        return list(CHANNELS_2G)
+    if band == "5GHz":
+        return list(CHANNELS_5G)
+    if band == "Both":
+        return list(CHANNELS_2G) + list(CHANNELS_5G)
+    raise ValueError(f"invalid band: {band!r}")
+
+
+def _scan_channels(cap: Capability) -> list[int]:
+    channels: list[int] = []
+    if 2 in cap.bands:
+        channels.extend(CHANNELS_2G)
+    if 5 in cap.bands:
+        channels.extend(CHANNELS_5G)
+    return channels
+
+
+def scan_monitor(
+    cap: Capability,
+    dwell_s: float,
+    on_ap: Callable[[AccessPoint], None] | None = None,
+    hop: bool = True,
+    stop: Callable[[], bool] | None = None,
+    channels: list[int] | None = None,
+    verbose: int = 0,
+) -> tuple[list[AccessPoint], list[int]]:
+    """Sniff beacons for *dwell_s* seconds.
+
+    Returns ``(aps, blocked)`` where ``blocked`` are channels the adapter
+    could not be tuned to (regulatory domain blocks them). Channels are
+    hopped when *hop* is set, so the dwell time covers more than the current
+    channel. *stop* can end the capture early.
+    """
     aps: dict[str, AccessPoint] = {}
+    blocked: list[int] = []
 
     def on_frame(raw: bytes) -> None:
         ap = parse_beacon(raw)
         if ap is not None:
-            aps[ap.bssid] = ap
+            if ap.bssid in aps:
+                # Update signal/last_seen for a re-seen AP.
+                existing = aps[ap.bssid]
+                if ap.signal is not None:
+                    existing.signal = ap.signal
+                existing.last_seen = ap.last_seen
+                existing.beacon_count += 1
+            else:
+                aps[ap.bssid] = ap
+                if on_ap is not None:
+                    on_ap(ap)
+            if verbose >= 2:
+                body = _strip_radiotap(raw)
+                if len(body) >= 24:
+                    signal = "?"
+                    info = parse_radiotap(raw)
+                    if info is not None and info.signal is not None:
+                        signal = str(info.signal)
+                    print(
+                        f"[verbose] beacon  bssid={ap.bssid}  ch={ap.channel}  "
+                        f"signal={signal} dBm  ssid={ap.ssid or '<hidden>'}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+        # Always check data frames for associated clients, even on non-beacon
+        # frames, so clients are recorded for APs we already know about.
+        result = parse_data_clients(raw)
+        if result is not None:
+            bssid, clients = result
+            if bssid in aps:
+                for client in clients:
+                    aps[bssid].clients.add(client)
 
-    _sniff_frames(cap.iface, on_frame, dwell_s)
-    return list(aps.values())
+    def stopped() -> bool:
+        return stop is not None and stop()
+
+    if channels is None:
+        channels = _scan_channels(cap) if hop else []
+    if not channels:
+        if verbose >= 1:
+            print(
+                f"[verbose] single-channel scan on {cap.iface} "
+                f"({dwell_s:g}s, no hopping)",
+                file=sys.stderr,
+                flush=True,
+            )
+        _sniff_frames(cap.iface, on_frame, dwell_s, stop=stop)
+        return sort_by_signal(aps.values()), blocked
+
+    deadline = time.monotonic() + max(float(dwell_s), 0.0)
+    per_channel = max(MIN_CHANNEL_DWELL, dwell_s / (len(channels) * 2))
+    while not stopped() and time.monotonic() < deadline:
+        for channel in channels:
+            if stopped():
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                set_channel(cap, channel)
+            except Exception:
+                if channel not in blocked:
+                    blocked.append(channel)
+                if verbose >= 2:
+                    print(
+                        f"[verbose] cannot tune to channel {channel} (blocked)",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                continue
+            if verbose >= 1:
+                print(
+                    f"[verbose] hopping to channel {channel} "
+                    f"({min(per_channel, remaining):.2f}s dwell)",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            _sniff_frames(cap.iface, on_frame, min(per_channel, remaining), stop=stop)
+    return sort_by_signal(aps.values()), blocked
 
 
-def eapol_hunt(cap: Capability, duration: float) -> list[bytes]:
+def eapol_hunt(cap: Capability, duration: float, verbose: int = 0) -> list[bytes]:
     found: list[bytes] = []
 
     def on_frame(raw: bytes) -> None:
-        if b"\x88\x8e" in raw:
-            found.append(raw)
+        if b"\x88\x8e" not in raw:
+            return
+        found.append(raw)
+        if verbose >= 2:
+            body = _strip_radiotap(raw)
+            if len(body) >= 24:
+                sta = ":".join(f"{b:02x}" for b in body[4:10])
+                ap = ":".join(f"{b:02x}" for b in body[10:16])
+                print(
+                    f"[verbose] EAPOL frame  sta={sta}  ap={ap}  ({len(raw)} bytes)",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                if verbose >= 3:
+                    print(f"[verbose] raw: {raw.hex()}", file=sys.stderr, flush=True)
 
     _sniff_frames(cap.iface, on_frame, duration)
     return found

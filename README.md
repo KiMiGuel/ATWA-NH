@@ -31,8 +31,11 @@ No GUI. No password cracking. No vendored x86 binaries.
 python3 -m pip install atwa-nh
 ```
 
-This installs `scapy` automatically and creates the `atwa-nh` command. To
-install from source instead:
+This creates the `atwa-nh` command and installs `dpkt` (radiotap / 802.11
+decoding) and `pyroute2` (interface discovery and monitor-mode control over
+nl80211). Capture and injection use raw `AF_PACKET` sockets from the standard
+library; `iw`/`ip` remain as a fallback if pyroute2 is unavailable. To install
+from source instead:
 
 ```sh
 git clone https://github.com/KiMiGuel/ATWA-NH.git
@@ -41,7 +44,8 @@ sh install.sh
 ```
 
 The source installer copies `atwa_nh` into the chroot's site-packages. It needs
-`scapy` already installed and writes nothing to `/system` or `/sdcard`.
+`dpkt` and `pyroute2` installed first and writes nothing to `/system` or
+`/sdcard`.
 
 **2. Check it works**
 
@@ -52,13 +56,22 @@ atwa-nh --help
 **3. Run it**
 
 ```sh
-atwa-nh              # numbered menu (needs a terminal)
+atwa-nh              # interface chooser, then numbered menu (needs a terminal)
 atwa-nh scan --iface wlan1
 ```
 
-The menu lists the seven commands plus `0) Exit`, prompts only for the values
-each command needs, and uses ATWA-NG's electric-blue palette. Set `NO_COLOR` or
-pipe the output to get plain text.
+On launch the menu first probes `iw dev` / `iw list` and shows an **interface
+selection** screen: every wireless adapter with its PHY, current mode and
+capabilities (monitor / injection / bands). Pick the number of your USB adapter
+and ATWA-NH brings it up in monitor mode before showing the eight commands.
+`a` toggles the protected STA interface, `r` rescans, `q` quits. Only adapters
+whose PHY supports monitor mode can be selected; the Android STA `wlan0` stays
+hidden until you press `a`.
+
+The menu lists the eight commands, `i) Change interface` and `0) Exit`. Every
+command uses the adapter you picked at startup — there is no per-command
+`iface` prompt — and asks only for the values the command actually needs. Set
+`NO_COLOR` or pipe the output to get plain text.
 
 ## NetHunter Custom Command
 
@@ -77,12 +90,30 @@ Replace `wlan1` with the adapter reported by the capability probe. See
 | Command | What it does | Main options |
 |---|---|---|
 | `scan` | Discover access points | `--iface`, `--duration`, `--managed` |
+| `injection-test` | Send probe requests and count real replies | `--iface`, `--bssid`, `--count` |
 | `wps-recon` | Filter APs advertising WPS | `--iface`, `--duration`, `--managed` |
 | `eapol-hunt` | Collect EAPOL frames in monitor mode | `--iface`, `--duration` |
-| `handshake` | Capture a 4-way handshake | `--iface`, `--duration` |
-| `pmkid` | Capture PMKIDs | `--iface`, `--duration` |
-| `deauth` | Inject deauthentication frames | `--iface`, `--bssid`, `--client`, `--count` |
-| `verify-capture` | Check a capture for EAPOL traffic | `--iface`, `--file` |
+| `handshake` | Capture EAPOL frames for a 4-way handshake | `--iface`, `--duration`, `--outfile` |
+| `pmkid` | Capture PMKID-bearing EAPOL frames | `--iface`, `--duration`, `--outfile` |
+| `deauth` | Inject disassociation frames | `--iface`, `--bssid`, `--client`, `--count` |
+| `verify-capture` | Check a capture for EAPOL traffic | `--file`, `--detail` |
+
+`atwa-nh --version` prints the installed version. Help follows ATWA-NG's
+two-column layout; `atwa-nh <command> --help` gives the full description and
+defaults of a single command. MAC addresses are validated, and non-positive
+durations/counts are rejected before any radio work starts.
+
+Exit status is meaningful: `0` success, `1` for "nothing found" (empty scan,
+no EAPOL frames, no PMKID, invalid capture) or a device/dependency failure, and
+`2` for invalid command-line usage. Set `ATWA_NH_DEBUG=1` to get a traceback
+instead of the one-line error.
+
+In the menu, `scan` and `wps-recon` print access points live while hopping the
+adapter's supported channels. There is no duration prompt: the scan runs up to
+60 seconds, and pressing **Enter** stops it early. ATWA-NH then lists the APs
+found so far, sorted by signal strength (strongest first) — pick one and its
+BSSID is prefilled for `deauth` and its channel is selected for `handshake` /
+`pmkid`. On a terminal the live view is redrawn in the same order.
 
 Every on-air command accepts `--iface` and `--allow-sta`. Interface names vary
 between devices, so selection is based on the PHY's monitor capability, not a
@@ -93,8 +124,15 @@ hardcoded name. The conventional STA name is protected by default;
 
 > [!NOTE]
 > `deauth` reports `verified=False` until delivery is confirmed by ACK counters,
-> TX status, or a second sniffer. `sendp()` accepting a frame is not proof of
-> injection. Treat it as unproven on-air until verified.
+> TX status, or a second sniffer. The raw socket accepting a frame is not proof
+> of injection. `injection-test` is different: it counts probe responses from
+> real APs, so a non-zero reply count is genuine over-the-air evidence.
+
+`handshake`, `pmkid` and `verify-capture --detail` parse EAPOL-Key frames
+directly (M1-M4 classification and PMKID detection), so "valid" no longer means
+merely "the bytes `88 8e` appear somewhere". Captures are written with the
+correct radiotap linktype (DLT 127) and a numbered suffix instead of silently
+overwriting an existing file with the same timestamp.
 
 ## Adapters
 
