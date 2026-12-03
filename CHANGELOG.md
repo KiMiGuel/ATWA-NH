@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.7] - 2026-12-03
 
 ### Added
 - **`wps-attack --engine supplicant` (default): a working, hardware-verified
