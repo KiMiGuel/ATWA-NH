@@ -15,5 +15,7 @@ research_notes/
 AGENTS.md
 tools/
 
-# WPS test files kept local, not published
-tests/test_wps_*.py
+# tests + internal design docs are local-only, never published
+tests/
+docs/superpowers/
+.anti-slop-baseline.json
