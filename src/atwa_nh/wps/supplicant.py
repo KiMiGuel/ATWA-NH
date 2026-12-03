@@ -81,7 +81,14 @@ def parse_wps_reg_log(log: str, bssid: str) -> tuple[WpsRegOutcome, str | None]:
     real wpa_supplicant v2.11 output; see the module docstring.
     """
     low = log.lower()
-    if "ap setup locked" in low or "ap-setup-locked" in low:
+    # WSC Configuration Error 15 = "Setup Locked": the AP refuses external-
+    # registrar PIN (often ISP firmware), NACKing after M2 before any M3.
+    if (
+        "ap setup locked" in low
+        or "ap-setup-locked" in low
+        or "config_error=15" in low
+        or "configuration error 15" in low
+    ):
         return WpsRegOutcome.LOCKED, None
 
     psk = network_key_from_log(log)
