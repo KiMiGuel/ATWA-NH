@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+- **`wps-attack --engine supplicant` (default): a working, hardware-verified
+  WPS PIN attack.** Drives the OS `wpa_supplicant` as an external registrar
+  (`WPS_REG <bssid> <pin>` over its control socket) and parses the debug log to
+  tell a correct PIN half (reaches M5/M7) from a wrong one (WSC_NACK), recovers
+  the WPA passphrase from the AP's `Network Key`, detects AP setup lockout, and
+  runs the two-phase 11000-entry keyspace. `wpa_supplicant` handles association,
+  EAP, the WSC crypto and link-layer ACKs — which is why this works where raw
+  monitor-mode injection stalls. The log parser is unit-tested against real
+  `wpa_supplicant` v2.11 output.
+
 ### Changed
 - **WPS PIN attack rebuilt as a real WSC implementation.** The previous
   `wps.py` was a non-functional scaffold (it never read AP replies and did no
@@ -13,16 +24,17 @@
   dependencies; installs on NetHunter ARM.
 
 ### Notes — what is and isn't verified
+- **Verified on hardware:** `--engine supplicant` cracked a real WPS router on
+  a NetHunter device (ath9k_htc adapter) end to end — recovered PIN and WPA
+  passphrase, with the passphrase confirmed by a successful WPA2 4-way
+  handshake. This is the default engine.
 - **Tested in CI:** the crypto primitives (against FIPS / reference layouts),
-  the message codec, the PIN keyspace math, and the registrar state machine
-  run end-to-end against a scripted, protocol-conformant enrollee (correct PIN
-  cracks, wrong halves NACK, lockout stops, keyspace reduces).
-- **NOT yet verified:** on-air protocol conformance against real router
-  firmware, and the live transport (association + EAPOL injection, reply
-  parsing). These have **never been confirmed cracking a real router** on
-  NetHunter hardware. The `wps-attack` command says so at runtime.
-- This is therefore **not yet a finished, field-verified PIN cracker.** The
-  simulated exchange is correct; the hardware path is a pending spike.
+  the message codec, the PIN keyspace math, the registrar state machine (against
+  a scripted conformant enrollee), and the supplicant debug-log parser.
+- **Experimental (`--engine inhouse`):** the pure-Python monitor-mode transport
+  (association + EAPOL injection). Its crypto core is tested, but on-air frame
+  injection is driver-dependent — it associates but many adapters never ACK the
+  EAPOL uplink, so the exchange stalls. Kept for research; not the default.
 
 ## [1.6] - 2026-12-03
 

@@ -283,6 +283,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--delay", type=_positive_float, default=0.5, metavar="SECONDS",
         help="delay between PIN attempts (default: 0.5)",
     )
+    p.add_argument(
+        "--engine", choices=("supplicant", "inhouse"), default="supplicant",
+        help="supplicant: drive wpa_supplicant WPS_REG (default, verified); "
+             "inhouse: pure-Python monitor-mode transport (experimental)",
+    )
 
     p = command("eapol-hunt")
     _add_common(p)
