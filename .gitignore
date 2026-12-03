@@ -14,3 +14,6 @@ research_notes/
 # private agent instructions — never commit/push
 AGENTS.md
 tools/
+
+# WPS test files kept local, not published
+tests/test_wps_*.py
