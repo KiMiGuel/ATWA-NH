@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import importlib.metadata
 import os
 import re
 import shutil
@@ -18,6 +19,7 @@ import sys
 import textwrap
 
 from .radio import UnsupportedInterfaceError  # re-exported for callers/tests
+from .rawsock import CaptureSocketError
 
 COMMANDS: dict[str, tuple[str, str]] = {
     "scan": ("atwa_nh.commands.scan:main", "Scan access points"),
@@ -180,6 +182,29 @@ def _add_common(p: argparse.ArgumentParser, *, hidden: bool = False) -> None:
     )
 
 
+def _version() -> str:
+    try:
+        return importlib.metadata.version("atwa-nh")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
+
+
+def _common_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument(
+        "-i",
+        "--iface",
+        default=None,
+        help="monitor-capable interface (auto-detected when omitted)",
+    )
+    parser.add_argument(
+        "--allow-sta",
+        action="store_true",
+        help="include protected Android STA (wlan0); only if it supports monitor mode",
+    )
+    return parser
+
+
 def build_parser() -> argparse.ArgumentParser:
     from . import __version__
 
@@ -256,6 +281,14 @@ def build_parser() -> argparse.ArgumentParser:
             "--hashcat", action="store_true",
             help="also print the capture as a hashcat mode 16800 (PMKID) line when a PMKID is found",
         )
+        p.add_argument(
+            "--bssid", type=_mac,
+            help="target AP: send periodic deauth during capture to force re-association",
+        )
+        p.add_argument(
+            "--client", type=_mac,
+            help="client to deauth (default: broadcast)",
+        )
 
     p = command("deauth")
     _add_common(p)
@@ -291,6 +324,16 @@ def _dispatch(args: argparse.Namespace) -> int:
     return int(handler(args))
 
 
+CAPTURE_SOCKET_HINT = (
+    "Run with sudo (CAP_NET_RAW is required for capture/injection) or grant the "
+    "interface capability to the user."
+)
+
+
+def _report_error(message: str, hint: str = "") -> None:
+    print(f"error: {message}" + (f". {hint}" if hint else ""), file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     requested = list(sys.argv[1:] if argv is None else argv)
     if not requested:
@@ -306,11 +349,14 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(requested)
     try:
         return _dispatch(args)
+    except CaptureSocketError as exc:
+        _report_error(str(exc), CAPTURE_SOCKET_HINT)
+        return 1
     except (OSError, RuntimeError, ValueError) as exc:
         # Set ATWA_NH_DEBUG=1 to see the traceback instead of a one-liner.
         if os.environ.get("ATWA_NH_DEBUG"):
             raise
-        print(f"error: {exc}", file=sys.stderr)
+        _report_error(str(exc))
         return 1
 
 

@@ -57,7 +57,7 @@ def test_menu_starts_with_interface_chooser(monkeypatch) -> None:
     assert "interface selection" in text
     assert "wlan1" in text and "monitor" in text
     assert "1)" in text and "7)" in text and "0)" in text
-    assert "Scan access points" in text
+    assert "Scan and choose a target" in text
     assert "\x1b[38;2;51;187;255m" in text
 
 

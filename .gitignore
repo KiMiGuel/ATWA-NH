@@ -10,3 +10,7 @@ build/
 *.egg-info/
 reports/
 research_notes/
+
+# private agent instructions — never commit/push
+AGENTS.md
+tools/

@@ -26,7 +26,8 @@ def beacon_bytes(ssid=b"TestAP", channel=6, privacy=True, wps=False) -> bytes:
     fixed = b"\x00" * 8 + b"\x64\x00" + capability
     ies = bytes([0, len(ssid)]) + ssid + bytes([3, 1, channel])
     if wps:
-        ies += bytes([4, 3, 0x00, 0x01, 0x02])
+        # WPS is a vendor-specific IE: id 221, OUI 00:50:F2, type 04.
+        ies += bytes([221, 4, 0x00, 0x50, 0xF2, 0x04])
     if privacy:
         ies += bytes([48, 2, 0x01, 0x00])
     return header + fixed + ies
@@ -179,7 +180,9 @@ def test_scan_command_prints_live_in_monitor_mode(monkeypatch, capsys) -> None:
 def test_eapol_hunt_detects_eapol_frames(monkeypatch) -> None:
     from atwa_nh import scan
 
-    eapol = b"\x00\x11\x22\x33\x44\x55" + b"\x88\x8e" + b"\x01\x00"
+    # A realistic 802.11 data frame carrying EAPOL: >=24-byte header with the
+    # data-type bits set, plus the EAPOL ethertype in the payload.
+    eapol = b"\x08\x00" + b"\x00" * 22 + b"\x88\x8e" + b"\x01\x00"
     monkeypatch.setattr(
         scan,
         "_sniff_frames",

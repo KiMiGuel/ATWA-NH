@@ -4,6 +4,7 @@ import re
 import struct
 import subprocess
 import sys
+import threading
 import time
 from typing import Callable
 
@@ -37,9 +38,10 @@ def _freq_to_channel(freq: int) -> int | None:
     return None
 
 
-def scan_managed(iface: str) -> list[AccessPoint]:
+def scan_managed(iface: str, run_iw=None) -> list[AccessPoint]:
+    run_iw = _run_iw if run_iw is None else run_iw
     try:
-        output = _run_iw(iface).stdout or ""
+        output = run_iw(iface).stdout or ""
     except (OSError, subprocess.TimeoutExpired):
         return []
 
@@ -66,6 +68,7 @@ def scan_managed(iface: str) -> list[AccessPoint]:
         ssid: str | None = None
         channel: int | None = None
         rsn = wpa = privacy = False
+        wps: str | None = None
         for line in block:
             s = line.strip()
             if s.startswith("freq:"):
@@ -92,6 +95,8 @@ def scan_managed(iface: str) -> list[AccessPoint]:
                 rsn = True
             elif s.startswith("WPA:"):
                 wpa = True
+            elif s.startswith("WPS:"):
+                wps = "enabled"
         if channel is None and frequency is not None:
             channel = _freq_to_channel(frequency)
         security = (
@@ -104,6 +109,7 @@ def scan_managed(iface: str) -> list[AccessPoint]:
                 channel=channel,
                 security=security,
                 signal=signal,
+                wps=wps,
                 beacon_count=1,
                 first_seen=now,
                 last_seen=now,
@@ -150,7 +156,8 @@ def parse_beacon(raw: bytes) -> AccessPoint | None:
             ssid = value.decode("utf-8", "replace") if value else None
         elif ie.id == 3 and value and channel is None:
             channel = value[0]
-        elif ie.id == 4:
+        elif ie.id == 221 and value.startswith(b"\x00\x50\xf2\x04"):
+            # WPS lives in a vendor-specific IE, not in IE 4 (FH parameters).
             wps = "enabled"
         elif ie.id == 48:
             rsn = True
@@ -211,6 +218,42 @@ def _sniff_frames(iface: str, on_frame, duration: float, stop=None) -> None:
     from .rawsock import sniff_frames
 
     sniff_frames(iface, on_frame, duration, stop=stop)
+def _stream(iface: str):
+    """Open the single raw socket used for a whole scan."""
+    from .rawsock import packet_socket
+
+    return packet_socket(iface)
+
+
+def _sniff_frames(iface: str, on_frame, duration: float, stop=None, sock=None) -> None:
+    from . import rawsock
+
+    if sock is None:
+        rawsock.sniff_frames(iface, on_frame, duration, stop=stop)
+    else:
+        rawsock.read_frames(sock, duration, on_frame, stop=stop)
+
+
+MAX_EAPOL_FRAMES = 256
+EAPOL_ETHERTYPE = b"\x88\x8e"
+LLC_SNAP_EAPOL = b"\xaa\xaa\x03\x00\x00\x00" + EAPOL_ETHERTYPE
+
+
+def is_eapol_frame(raw: bytes) -> bool:
+    """True only for a real 802.11 frame carrying EAPOL.
+
+    A bare ``88 8e`` byte pair also occurs at random inside SSIDs and radiotap
+    fields, so it is not enough on its own.
+    """
+    info = parse_radiotap(raw)
+    body = raw[info.length :] if info is not None else raw
+    if LLC_SNAP_EAPOL in body:
+        return True
+    return (
+        len(body) >= 24
+        and body[0] & 0x0C == 0x08  # data frame
+        and EAPOL_ETHERTYPE in body
+    )
 
 
 def sort_by_signal(aps) -> list[AccessPoint]:
@@ -383,13 +426,17 @@ def scan_monitor(
     return sort_by_signal(aps.values()), blocked
 
 
-def eapol_hunt(cap: Capability, duration: float, verbose: int = 0) -> list[bytes]:
+def eapol_hunt(cap: Capability, duration: float, verbose: int = 0, sniff=None) -> list[bytes]:
+    sniff = _sniff_frames if sniff is None else sniff
     found: list[bytes] = []
+    full = threading.Event()
 
     def on_frame(raw: bytes) -> None:
-        if b"\x88\x8e" not in raw:
+        if len(found) >= MAX_EAPOL_FRAMES or not is_eapol_frame(raw):
             return
         found.append(raw)
+        if len(found) >= MAX_EAPOL_FRAMES:
+            full.set()
         if verbose >= 2:
             body = _strip_radiotap(raw)
             if len(body) >= 24:
@@ -403,7 +450,7 @@ def eapol_hunt(cap: Capability, duration: float, verbose: int = 0) -> list[bytes
                 if verbose >= 3:
                     print(f"[verbose] raw: {raw.hex()}", file=sys.stderr, flush=True)
 
-    _sniff_frames(cap.iface, on_frame, duration)
+    sniff(cap.iface, on_frame, duration, stop=full.is_set)
     return found
 
 

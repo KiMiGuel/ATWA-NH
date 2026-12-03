@@ -14,7 +14,7 @@ def _cap(can_inject: bool):
 def test_capture_handshake_writes_under_resolved_outdir(monkeypatch, tmp_path: Path) -> None:
     from atwa_nh import capture
 
-    monkeypatch.setattr(capture, "_sniff_frames", lambda iface, on_frame, duration: on_frame(EAPOL))
+    monkeypatch.setattr(capture, "_sniff_frames", lambda iface, on_frame, duration, stop=None: on_frame(EAPOL))
     monkeypatch.setattr(capture, "resolve_outdir", lambda: tmp_path)
     path = capture.capture_handshake(_cap(True), 0.1)
     assert path.parent == tmp_path
@@ -25,7 +25,7 @@ def test_capture_handshake_writes_under_resolved_outdir(monkeypatch, tmp_path: P
 def test_capture_pmkid_writes_under_resolved_outdir(monkeypatch, tmp_path: Path) -> None:
     from atwa_nh import capture
 
-    monkeypatch.setattr(capture, "_sniff_frames", lambda iface, on_frame, duration: on_frame(EAPOL))
+    monkeypatch.setattr(capture, "_sniff_frames", lambda iface, on_frame, duration, stop=None: on_frame(EAPOL))
     monkeypatch.setattr(capture, "resolve_outdir", lambda: tmp_path)
     assert capture.capture_pmkid(_cap(True), 0.1).parent == tmp_path
 
@@ -41,7 +41,7 @@ def test_verify_capture_rejects_truncated_eapol(tmp_path: Path) -> None:
 def test_verify_capture_accepts_written_capture(monkeypatch, tmp_path: Path) -> None:
     from atwa_nh import capture
 
-    monkeypatch.setattr(capture, "_sniff_frames", lambda iface, on_frame, duration: on_frame(EAPOL))
+    monkeypatch.setattr(capture, "_sniff_frames", lambda iface, on_frame, duration, stop=None: on_frame(EAPOL))
     monkeypatch.setattr(capture, "resolve_outdir", lambda: tmp_path)
     path = capture.capture_handshake(_cap(True), 0.1)
     assert capture.verify_capture(path) is True
@@ -82,7 +82,7 @@ def test_capture_retains_radiotap_before_writing(monkeypatch, tmp_path: Path) ->
     monkeypatch.setattr(
         capture,
         "_sniff_frames",
-        lambda iface, on_frame, duration: on_frame(radiotap + EAPOL),
+        lambda iface, on_frame, duration, stop=None: on_frame(radiotap + EAPOL),
     )
     monkeypatch.setattr(capture, "resolve_outdir", lambda: tmp_path)
     path = capture.capture_handshake(_cap(True), 0.1)
