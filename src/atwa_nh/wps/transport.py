@@ -29,15 +29,18 @@ _WPS_VENDOR_IE = 221
 _WPS_OUI_TYPE = b"\x00\x50\xf2\x04"  # WFA OUI + WPS type
 
 
-def build_eapol_data_frame(dest: bytes, src: bytes, eapol_type: int, body: bytes) -> bytes:
+def build_eapol_data_frame(
+    dest: bytes, src: bytes, eapol_type: int, body: bytes, flags: int = 0x00
+) -> bytes:
     """Build an 802.11 data frame carrying one EAPOL packet.
 
     Layout: MAC header(24) || LLC/SNAP+EAPOL ethertype(8) || EAPOL header(4)
-    || body. Addr1/Addr3 = BSSID (*dest*), Addr2 = *src*. No radiotap here;
-    the injector prepends one.
+    || body. Addr1/Addr3 = BSSID (*dest*), Addr2 = *src*. *flags* is the
+    frame-control flags byte (use 0x01 ToDS for station->AP uplink). No
+    radiotap here; the injector prepends one.
     """
     mac_header = (
-        bytes([_FC_DATA, 0x00])  # Frame Control: data, flags 0
+        bytes([_FC_DATA, flags])  # Frame Control: data + flags
         + b"\x00\x00"  # Duration
         + dest  # Addr1 (BSSID)
         + src  # Addr2 (source)
