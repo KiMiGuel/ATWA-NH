@@ -74,3 +74,27 @@ no-string-attribute-access = "error"
 no-unsafe-dict-values = "error"
 no-widen-then-cast = "error"
 require-safety-comment = "error"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+# E4/E7/E9 (not E5 line-length — the formatter owns that), pyflakes, isort,
+# pyupgrade, bugbear, and Ruff's own rules. Opinionated BLE/S groups omitted.
+select = ["E4", "E7", "E9", "F", "I", "UP", "B", "RUF"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["src"]
+
+# dpkt and pyroute2 ship no type stubs / py.typed marker.
+[[tool.mypy.overrides]]
+module = ["dpkt", "dpkt.*", "pyroute2", "pyroute2.*"]
+ignore_missing_imports = true
+
+[tool.pyright]
+include = ["src"]
+pythonVersion = "3.10"
+reportMissingTypeStubs = false

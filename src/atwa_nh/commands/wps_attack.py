@@ -19,7 +19,7 @@ from ._common import resolve_capability
 
 def _load_pins(path: str) -> list[str]:
     pins: list[str] = []
-    with open(path, "r", encoding="utf-8") as handle:
+    with open(path, encoding="utf-8") as handle:
         for line in handle:
             pin = line.strip()
             if pin and validate_pin(pin):

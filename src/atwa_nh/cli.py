@@ -18,7 +18,7 @@ import shutil
 import sys
 import textwrap
 
-from .radio import UnsupportedInterfaceError  # re-exported for callers/tests
+from .radio import UnsupportedInterfaceError as UnsupportedInterfaceError
 from .rawsock import CaptureSocketError
 
 COMMANDS: dict[str, tuple[str, str]] = {

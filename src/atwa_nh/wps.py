@@ -19,16 +19,13 @@ brute-forcing.
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import os
 import struct
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from .models import AccessPoint
-from .rawsock import CaptureSocketError, packet_socket, send_frame
+from .rawsock import CaptureSocketError, packet_socket
 
 # ---------------------------------------------------------------------------
 # WPS protocol constants

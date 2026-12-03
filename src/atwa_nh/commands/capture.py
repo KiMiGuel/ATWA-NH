@@ -4,7 +4,12 @@ import argparse
 import sys
 from pathlib import Path
 
-from ..capture import capture_handshake, capture_pmkid, summarize_capture, verify_capture
+from ..capture import (
+    capture_handshake,
+    capture_pmkid,
+    summarize_capture,
+    verify_capture,
+)
 from ._common import resolve_capability
 
 

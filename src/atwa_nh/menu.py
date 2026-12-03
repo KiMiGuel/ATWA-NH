@@ -3,8 +3,9 @@ from __future__ import annotations
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from dataclasses import replace
-from typing import Callable, TextIO
+from typing import TextIO
 
 from . import cli
 from .display import fit_text, format_ap_line, terminal_width

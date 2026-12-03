@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pyroute2 import IPRoute, IW
+from pyroute2 import IW, IPRoute
 
 _MODE_NAMES = {
     "station": "managed",

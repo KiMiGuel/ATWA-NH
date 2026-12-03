@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.6] - 2026-12-03
+
+### Fixed
+- `wps-recon` in managed mode no longer calls itself recursively: the scan-side
+  WPS filter was shadowed by the command handler of the same name, so managed
+  reconnaissance never ran its filter. Now aliased and wired correctly.
+- Removed a dead duplicate `_sniff_frames` definition in `scan.py` that was
+  silently shadowed by the socket-aware version below it.
+
+### Changed
+- Development tooling: project config for Ruff, mypy and pyright added to
+  `pyproject.toml`; import hygiene and deprecated-import cleanups across the
+  source tree. No runtime behaviour change from these.
+
 ## [1.1] - 2026-12-02
 
 Renumbered from 1.0.1 (versioning drops the zero patch segment). Same code as 1.0.1.
