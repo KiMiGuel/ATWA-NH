@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=68", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "atwa-nh"
-version = "1.5"
+dynamic = ["version"]
 description = "ATWA-NG for NetHunter: lightweight CLI-only WiFi test suite for Kali NetHunter"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -28,9 +28,49 @@ dependencies = [
 [project.scripts]
 atwa-nh = "atwa_nh.cli:main"
 
+[tool.setuptools_scm]
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+
+[tool.anti-slop]
+baseline = ".anti-slop-baseline.json"
+include = ["src", "tests"]
+exclude = [
+  ".agent/**",
+  ".agents/**",
+  ".claude/**",
+  ".codex/**",
+  ".continue/**",
+  ".cursor/**",
+  ".gemini/**",
+  ".opencode/**",
+  ".pi/**",
+  ".roo/**",
+  ".windsurf/**",
+  ".superpowers/**",
+  ".venv/**",
+  ".worktrees/**",
+  "tools/anti_slop/**",
+]
+
+[tool.anti-slop.rules]
+no-adhoc-isinstance = "error"
+no-any-parameters = "error"
+no-any-returns = "error"
+no-any-type-aliases = "error"
+no-chained-casts = "error"
+no-conditional-empty-dict-spread = "error"
+no-dynamic-dispatch = "error"
+no-known-value-widening = "error"
+no-module-mocking = "error"
+no-object-parameters = "error"
+no-shape-in-symbol-names = "error"
+no-string-attribute-access = "error"
+no-unsafe-dict-values = "error"
+no-widen-then-cast = "error"
+require-safety-comment = "error"

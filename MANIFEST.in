@@ -5,3 +5,7 @@ prune research_notes
 prune graphify-out
 prune .pytest_cache
 prune tests/__pycache__
+prune tools
+prune docs
+prune .github
+exclude .anti-slop-baseline.json .gitignore CHANGELOG.md install.sh PERF.md

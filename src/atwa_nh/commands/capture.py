@@ -41,7 +41,11 @@ def _capture(args: argparse.Namespace, kind: str) -> int:
             flush=True,
         )
     handler = capture_handshake if kind == "handshake" else capture_pmkid
-    path = handler(cap, args.duration, getattr(args, "outfile", None), verbose=verbose)
+    path = handler(
+        cap, args.duration, getattr(args, "outfile", None), verbose=verbose,
+        bssid=getattr(args, "bssid", None),
+        client=getattr(args, "client", None),
+    )
     summary = summarize_capture(path)
     print(path)
     if not summary.has_eapol:

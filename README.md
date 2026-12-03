@@ -28,7 +28,18 @@ No GUI. No password cracking. No vendored x86 binaries.
 **1. Install inside the Kali chroot**
 
 ```sh
-python3 -m pip install atwa-nh
+python3 -m pip install atwa-nh==1.1
+```
+
+Kali enforces PEP 668 (externally-managed environment). If `pip` refuses with
+`externally-managed-environment`, use one of:
+
+```sh
+python3 -m pip install --break-system-packages atwa-nh==1.5   # system-wide
+# or
+python3 -m pip install --user atwa-nh==1.5                     # user site only
+# or
+python3 -m venv venv && venv/bin/pip install atwa-nh==1.5      # isolated venv
 ```
 
 This creates the `atwa-nh` command and installs `dpkt` (radiotap / 802.11
@@ -45,7 +56,8 @@ sh install.sh
 
 The source installer copies `atwa_nh` into the chroot's site-packages. It needs
 `dpkt` and `pyroute2` installed first and writes nothing to `/system` or
-`/sdcard`.
+`/sdcard`. Writing to system site-packages requires root — use `sudo sh
+install.sh` or `sh install.sh --user` for a user-site install.
 
 **2. Check it works**
 
@@ -82,6 +94,14 @@ the app does not inherit the chroot's `PATH`:
 /usr/bin/python3 -m atwa_nh scan --iface wlan1
 ```
 
+`/usr/bin/python3` must be able to import `atwa_nh` (a system-site install). If
+you installed to user site (`--user`) or a venv, use the `atwa-nh` command
+directly instead, since it resolves `PATH` for you:
+
+```sh
+atwa-nh scan --iface wlan1
+```
+
 Replace `wlan1` with the adapter reported by the capability probe. See
 [docs/nethunter.md](docs/nethunter.md) for the full steps.
 
@@ -115,7 +135,21 @@ found so far, sorted by signal strength (strongest first) — pick one and its
 BSSID is prefilled for `deauth` and its channel is selected for `handshake` /
 `pmkid`. On a terminal the live view is redrawn in the same order.
 
-Every on-air command accepts `--iface` and `--allow-sta`. Interface names vary
+In the menu, `scan` and `wps-recon` print access points live while hopping the
+adapter's supported channels. There is no duration prompt: the scan runs up to
+60 seconds, and pressing **Enter** stops it early. ATWA-NH then lists the APs
+found so far, sorted by signal strength (strongest first) — the
+`target AP [1-N, q to skip]` prompt accepts any listed index (for example `11`),
+and an out-of-range value is rejected with a clear re-prompt. The chosen BSSID
+is prefilled for `deauth` and its channel is selected for `handshake` / `pmkid`.
+Press **t** in the main menu to pick another target from the last scan without
+rescanning. On a terminal the live view is redrawn in the same order.
+
+Run `atwa-nh --version` to print the installed release. With no arguments and
+no terminal attached, the CLI prints its help instead of an error.
+
+Every on-air command accepts `--iface` and `--allow-sta`. `verify-capture` only
+needs `--file`. Interface names vary
 between devices, so selection is based on the PHY's monitor capability, not a
 hardcoded name. The conventional STA name is protected by default;
 `--allow-sta` opts out deliberately. `scan` and `wps-recon` use
@@ -148,6 +182,9 @@ Injection is gated on the adapter's `frame` nl80211 command. Captures land in
 chroot.
 
 ## Tests
+
+Tests are developer-only and not included in end-user clones. To run them,
+clone the full dev tree and use:
 
 ```sh
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/ -q

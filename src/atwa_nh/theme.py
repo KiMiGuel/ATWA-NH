@@ -24,13 +24,21 @@ PALETTE: dict[str, str] = {
 }
 
 
-def style(text: object, color: str, *, enabled: bool = True) -> str:
+def style(
+    text: object,
+    color: str,
+    *,
+    enabled: bool = True,
+    bold: bool = False,
+    dim: bool = False,
+) -> str:
     value = str(text)
     if not enabled:
         return value
     rgb = PALETTE[color].lstrip("#")
     red, green, blue = (int(rgb[i : i + 2], 16) for i in (0, 2, 4))
-    return f"\x1b[38;2;{red};{green};{blue}m{value}\x1b[0m"
+    attributes = ("\x1b[1m" if bold else "") + ("\x1b[2m" if dim else "")
+    return f"{attributes}\x1b[38;2;{red};{green};{blue}m{value}\x1b[0m"
 
 
 def color_enabled(stream: TextIO | None = None) -> bool:

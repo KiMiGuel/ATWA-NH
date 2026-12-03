@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import threading
@@ -21,8 +22,8 @@ from .theme import color_enabled, style
 SCAN_DURATION = 30.0
 
 OPTIONS = [
-    ("1", "scan", "Scan access points"),
-    ("2", "wps-recon", "WPS reconnaissance"),
+    ("1", "scan", "Scan and choose a target"),
+    ("2", "wps-recon", "Find WPS networks (choose a target)"),
     ("3", "handshake", "Capture a 4-way handshake"),
     ("4", "pmkid", "Capture PMKIDs"),
     ("5", "eapol-hunt", "Hunt EAPOL frames"),
@@ -165,6 +166,7 @@ def _interactive_scan(
     color: bool,
     cap: Capability,
     wps_only: bool = False,
+    results: list[AccessPoint] | None = None,
 ) -> AccessPoint | None:
     """Scan until Enter or the timeout, then let the user pick a target AP."""
     found: dict[str, AccessPoint] = {}
@@ -203,6 +205,8 @@ def _interactive_scan(
     stop.set()
     thread.join(timeout=2)
 
+    if results is not None:
+        results[:] = list(found.values())
     if not found:
         print(style("no access points found", "warn", enabled=color), file=stream)
         return None
@@ -238,6 +242,13 @@ def _collect(
             print(style("a capture file is required", "warn", enabled=color), file=stream)
             return None
         argv += ["--file", path]
+    elif name in ("handshake", "pmkid") and target is not None:
+        answer = _ask(input_fn, "force re-association? [y/N]: ").lower()
+        if answer in ("y", "yes"):
+            client = _ask(input_fn, "client MAC [broadcast]: ") or "ff:ff:ff:ff:ff:ff"
+            argv += ["--bssid", target.bssid, "--client", client]
+        duration = _ask(input_fn, "duration (s) [5]: ") or "5.0"
+        argv += ["--duration", duration]
     elif name == "deauth":
         hint = target.bssid if target is not None else None
         prompt = f"BSSID [{hint}]: " if hint else "BSSID: "
@@ -263,6 +274,39 @@ def _collect(
     return argv
 
 
+def _terminal_width() -> int:
+    try:
+        return max(20, shutil.get_terminal_size().columns)
+    except (AttributeError, OSError, ValueError):
+        return 80
+
+
+def _fit(text: str, width: int) -> str:
+    return text if len(text) <= width else text[: width - 1] + "\u2026"
+
+
+def _choose_target(
+    ask: Callable[[str], str],
+    stream: TextIO,
+    color: bool,
+    entries: list[AccessPoint],
+) -> AccessPoint | None:
+    while True:
+        choice = _ask(ask, f"target AP [1-{len(entries)}, q to skip]: ").lower()
+        if choice in ("q", "quit", "skip", ""):
+            return None
+        if choice.isdigit() and 1 <= int(choice) <= len(entries):
+            return entries[int(choice) - 1]
+        print(
+            style(
+                f"Invalid target. Choose 1-{len(entries)} or q to skip.",
+                "error",
+                enabled=color,
+            ),
+            file=stream,
+        )
+
+
 def run_menu(
     input_fn: Callable[[str], str] | None = None,
     output: TextIO | None = None,
@@ -273,6 +317,13 @@ def run_menu(
     ask = input_fn or (lambda prompt: input(prompt))
 
     try:
+        from .capture import prune_empty_captures
+
+        prune_empty_captures()
+    except Exception:
+        pass
+
+    try:
         selected = select_interface(ask, stream, use_color)
     except (EOFError, KeyboardInterrupt):
         print(file=stream)
@@ -281,6 +332,7 @@ def run_menu(
         return 0
     iface = selected.iface
     target: AccessPoint | None = None
+    last_aps: list[AccessPoint] = []
 
     while True:
         _render(stream, use_color, target)
@@ -294,11 +346,38 @@ def run_menu(
                     return 0
                 iface = selected.iface
                 target = None
+                last_aps.clear()
                 continue
             if choice in ("1", "2"):
                 target = _interactive_scan(
-                    ask, stream, use_color, selected, wps_only=choice == "2"
+                    ask,
+                    stream,
+                    use_color,
+                    selected,
+                    wps_only=choice == "2",
+                    results=last_aps,
                 )
+                if target is not None and target.channel is not None:
+                    try:
+                        set_channel(selected, target.channel)
+                    except Exception as exc:
+                        print(
+                            style(f"could not set channel: {exc}", "warn", enabled=use_color),
+                            file=stream,
+                        )
+                ask("press Enter to continue... ")
+                print(file=stream)
+                continue
+            if choice == "t":
+                if not last_aps:
+                    print(
+                        style("scan first to build a target list", "warn", enabled=use_color),
+                        file=stream,
+                    )
+                    ask("press Enter to continue... ")
+                    print(file=stream)
+                    continue
+                target = _choose_target(ask, stream, use_color, last_aps)
                 if target is not None and target.channel is not None:
                     try:
                         set_channel(selected, target.channel)
@@ -312,7 +391,14 @@ def run_menu(
                 continue
             entry = next((item for item in OPTIONS if item[0] == choice), None)
             if entry is None:
-                print(style("Invalid selection.", "error", enabled=use_color), file=stream)
+                print(
+                    style(
+                        f"Invalid selection. Choose 1-{len(OPTIONS)}, t, i, or 0.",
+                        "error",
+                        enabled=use_color,
+                    ),
+                    file=stream,
+                )
                 continue
             argv = _collect(entry[1], ask, stream, use_color, iface, target)
             if argv is None:
