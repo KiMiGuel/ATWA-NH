@@ -13,7 +13,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from ..wps import generate_pin, run_wps_attack, validate_pin
+from ..wps import run_wps_attack, validate_pin
 from ._common import resolve_capability
 
 
@@ -44,9 +44,10 @@ def main(args: argparse.Namespace) -> int:
             print(f"error: no valid PINs found in {args.pins}", file=sys.stderr)
             return 1
     else:
-        pins = generate_pin(args.bssid)
+        pins = None  # keyspace mode: default/derived PINs, then the 11000 split
         print(
-            f"[info] using {len(pins)} BSSID-derived candidate PIN(s)",
+            "[info] no wordlist: using the two-phase 11000-entry keyspace "
+            "(default PINs first, then first-half then second-half)",
             file=sys.stderr,
         )
 
@@ -64,9 +65,9 @@ def main(args: argparse.Namespace) -> int:
         "the crypto/protocol core is tested, the on-air transport is not",
         file=sys.stderr,
     )
+    scope = f"{len(pins)} PIN(s)" if pins is not None else "keyspace"
     print(
-        f"[info] attacking {args.bssid} on {cap.iface} "
-        f"({len(pins)} PIN(s), {args.duration:.0f}s)",
+        f"[info] attacking {args.bssid} on {cap.iface} ({scope}, {args.duration:.0f}s)",
         file=sys.stderr,
     )
 

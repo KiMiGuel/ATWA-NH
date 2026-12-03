@@ -84,6 +84,15 @@ def derive_keys(
     return keys[0:32], keys[32:48], keys[48:80]
 
 
+def authenticator(authkey: bytes, *chunks: bytes) -> bytes:
+    """WSC Authenticator: first 64 bits of HMAC-AuthKey over the given chunks.
+
+    For message M(n) the chunks are the previous message and the current
+    message (without its own Authenticator attribute), per WSC.
+    """
+    return hmac.new(authkey, b"".join(chunks), hashlib.sha256).digest()[:8]
+
+
 def psk_halves(authkey: bytes, pin: str) -> tuple[bytes, bytes]:
     """Return (PSK1, PSK2): first 128 bits of HMAC-AuthKey over each PIN half."""
     half = len(pin) // 2

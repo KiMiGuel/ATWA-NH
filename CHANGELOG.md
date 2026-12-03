@@ -7,17 +7,22 @@
   `wps.py` was a non-functional scaffold (it never read AP replies and did no
   crypto). Replaced with an in-house, stdlib-only `wps/` package: vendored
   pure-Python AES-128-CBC (FIPS-vector tested), WSC crypto (DH MODP group 5,
-  HMAC-SHA256 KDF, key derivation, E/R-hash, encrypted settings), a strict
-  WSC message codec, the 11000-entry PIN keyspace with half-confirmation, and
-  an external-registrar state machine — all unit-tested end-to-end against a
-  scripted enrollee. No new dependencies; installs on NetHunter ARM.
+  HMAC-SHA256 KDF, key derivation, E/R-hash, encrypted settings, message
+  Authenticator), a strict WSC message codec, the two-phase 11000-entry PIN
+  keyspace reduction, and an external-registrar M1–M7 state machine. No new
+  dependencies; installs on NetHunter ARM.
 
-### Notes
-- The live on-air transport (association + EAPOL injection) is **experimental
-  and unverified**: it has not yet been confirmed cracking a real router on
-  NetHunter hardware. The `wps-attack` command says so at runtime. This is
-  explicitly not yet a finished, verified PIN cracker — the crypto/protocol
-  core is proven in CI; the hardware path is a pending spike.
+### Notes — what is and isn't verified
+- **Tested in CI:** the crypto primitives (against FIPS / reference layouts),
+  the message codec, the PIN keyspace math, and the registrar state machine
+  run end-to-end against a scripted, protocol-conformant enrollee (correct PIN
+  cracks, wrong halves NACK, lockout stops, keyspace reduces).
+- **NOT yet verified:** on-air protocol conformance against real router
+  firmware, and the live transport (association + EAPOL injection, reply
+  parsing). These have **never been confirmed cracking a real router** on
+  NetHunter hardware. The `wps-attack` command says so at runtime.
+- This is therefore **not yet a finished, field-verified PIN cracker.** The
+  simulated exchange is correct; the hardware path is a pending spike.
 
 ## [1.6] - 2026-12-03
 
