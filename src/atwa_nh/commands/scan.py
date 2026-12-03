@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import argparse
 import sys
+import threading
+import time
 
+from ..display import format_ap_line, terminal_width
 from ..models import AccessPoint
 from ..scan import (
     channels_for_band,
@@ -13,28 +16,23 @@ from ..scan import (
 )
 from ._common import resolve_capability
 
-_BASE_HEADER = f"{'BSSID':<18}  {'SSID':<24}  {'CH':>3}  {'SECURITY':<8}  {'SIGNAL':>8}"
-
-
-def _format(ap: AccessPoint, show_clients: bool = False) -> str:
-    signal = "?" if ap.signal is None else str(ap.signal)
-    channel = "?" if ap.channel is None else str(ap.channel)
-    clients = ""
+def _format(ap: AccessPoint, show_clients: bool = False, width: int = 80) -> str:
+    line = format_ap_line(ap, width, show_clients=show_clients)
     if show_clients and ap.clients:
-        clients = "  clients: " + " ".join(
-            f"*{c}" for c in sorted(ap.clients)
-        )
-    return (
-        f"{ap.bssid:<18}  {(ap.ssid or '<hidden>'):<24}  {channel:>3}  "
-        f"{(ap.security or '?'):<8}  {signal:>7} dBm{clients}"
-    )
+        clients = "  clients: " + " ".join(f"*{c}" for c in sorted(ap.clients))
+        if len(line) + len(clients) <= width:
+            line += clients
+    return line
 
-def _header(show_clients: bool = False) -> None:
-    header = _BASE_HEADER
-    if show_clients:
+
+def _header(show_clients: bool = False, width: int = 80) -> None:
+    bssid_w = min(17, width - 10)
+    ssid_w = min(20, max(5, width - bssid_w - 20))
+    header = f"{'BSSID':<{bssid_w}}  {'SSID':<{ssid_w}}  {'CH':>3}  {'SEC':<3}  {'SIGNAL':>7}"
+    if show_clients and len(header) + 10 <= width:
         header += "  CLIENTS"
-    print(header, flush=True)
-    print("-" * len(header), flush=True)
+    print(header[:width], flush=True)
+    print("-" * min(len(header), width), flush=True)
 
 
 def _channels_from_args(args: argparse.Namespace) -> list[int] | None:
@@ -50,6 +48,7 @@ def main(args: argparse.Namespace) -> int:
     managed = getattr(args, "managed", False) or cap.current_mode != "monitor"
     channels = None if managed else _channels_from_args(args)
     verbose = getattr(args, "verbose", 0)
+    width = terminal_width()
 
     if managed:
         if verbose >= 1:
@@ -65,23 +64,42 @@ def main(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 1
-        _header(getattr(args, "clients", False))
+        _header(getattr(args, "clients", False), width)
         for ap in aps:
-            print(_format(ap, show_clients=getattr(args, "clients", False)))
+            print(_format(ap, show_clients=getattr(args, "clients", False), width=width))
         return 0
 
     printed = False
+    _emit_lock = threading.Lock()
+    _pending: list[AccessPoint] = []
+    _last_flush = 0.0
+    EMIT_INTERVAL = 0.25  # seconds between flushes on mobile terminals
+
+    def _flush_pending() -> None:
+        nonlocal printed, _last_flush
+        if not _pending:
+            return
+        if not printed:
+            _header(getattr(args, "clients", False), width)
+            printed = True
+        for ap in _pending:
+            print(_format(ap, show_clients=getattr(args, "clients", False), width=width))
+        _pending.clear()
+        _last_flush = time.monotonic()
+        sys.stdout.flush()
 
     def emit(ap: AccessPoint) -> None:
         nonlocal printed
-        if not printed:
-            _header(getattr(args, "clients", False))
-            printed = True
-        print(_format(ap, show_clients=getattr(args, "clients", False)), flush=True)
+        with _emit_lock:
+            _pending.append(ap)
+            now = time.monotonic()
+            if not printed or now - _last_flush >= EMIT_INTERVAL:
+                _flush_pending()
 
     aps, blocked = scan_monitor(
         cap, args.duration, on_ap=emit, channels=channels, verbose=verbose,
     )
+    _flush_pending()
     if blocked:
         print(
             f"note: regulatory domain blocks {len(blocked)} channel(s) -- "

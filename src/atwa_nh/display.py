@@ -1,4 +1,4 @@
-"""Width-aware table rendering for terminal output.
+"""Width-aware rendering for terminal output.
 
 Every AP occupies exactly one terminal row, even when its SSID is long, so
 callers that redraw a live view can count rows reliably with ANSI cursor moves.
@@ -10,6 +10,10 @@ import shutil
 from collections.abc import Sequence
 
 from .models import AccessPoint
+
+# Smallest usable width for a single-line AP summary. Below this we fall back
+# to BSSID + channel + signal only.
+_MIN_AP_LINE = 40
 
 # header, minimum width, right-aligned, index into the value tuple
 _FULL_COLUMNS: tuple[tuple[str, int, bool, int], ...] = (
@@ -39,12 +43,17 @@ def terminal_width() -> int:
         return 80
 
 
-def _fit(text: str, width: int) -> str:
+def fit_text(text: str, width: int) -> str:
+    """Truncate *text* to *width* columns, appending ``…`` when truncated."""
     if len(text) <= width:
         return text
     if width <= 1:
         return text[:width]
     return text[: width - 1] + "…"
+
+
+def _fit(text: str, width: int) -> str:
+    return fit_text(text, width)
 
 
 def _values(aps: Sequence[AccessPoint], start: int):
@@ -57,6 +66,41 @@ def _values(aps: Sequence[AccessPoint], start: int):
             ap.security or "-",
             f"{ap.signal} dBm" if ap.signal is not None else "-",
         )
+
+
+def format_ap_line(ap: AccessPoint, width: int, show_clients: bool = False) -> str:
+    """Render one AP as a single line, clamped to *width* columns.
+
+    Always shows BSSID, channel and signal.  SSID and security are added only
+    when there is room, with the SSID truncated first.  When *show_clients* is
+    set and the AP has known associated clients, a client count is appended.
+    No tabs are emitted so output stays aligned regardless of terminal tab-stop
+    settings.
+    """
+    bssid = ap.bssid
+    channel = str(ap.channel) if ap.channel is not None else "?"
+    signal = str(ap.signal) if ap.signal is not None else "?"
+    security = ap.security or "?"
+    ssid = ap.ssid or "<hidden>"
+
+    parts = [bssid, f"ch={channel}", f"{signal} dBm"]
+    line = "  ".join(parts)
+
+    sec_part = security
+    if len(line) + 2 + len(sec_part) <= width:
+        line += f"  {sec_part}"
+
+    remaining = width - len(line) - 2
+    if remaining >= 3:
+        ssid_fit = _fit(ssid, remaining)
+        line += f"  {ssid_fit}"
+
+    if show_clients and ap.clients:
+        client_part = f"(*{len(ap.clients)} client{'s' if len(ap.clients) > 1 else ''})"
+        if len(line) + 2 + len(client_part) <= width:
+            line += f"  {client_part}"
+
+    return _fit(line, width)
 
 
 def ap_table(
