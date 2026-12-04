@@ -4,7 +4,7 @@ prune reports
 prune research_notes
 prune graphify-out
 prune .pytest_cache
-prune tests/__pycache__
+prune tests
 prune tools
 prune docs
 prune .github

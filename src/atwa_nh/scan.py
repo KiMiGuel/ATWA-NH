@@ -6,13 +6,13 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Callable
+from collections.abc import Callable
 
 import dpkt
 from dpkt import ieee80211
 
 from .models import AccessPoint
-from .radio import Capability, IW, set_channel
+from .radio import IW, Capability, set_channel
 from .radiotap import parse_radiotap
 
 
@@ -224,10 +224,6 @@ def parse_data_clients(raw: bytes) -> tuple[str, set[str]] | None:
     return addr3, clients
 
 
-def _sniff_frames(iface: str, on_frame, duration: float, stop=None) -> None:
-    from .rawsock import sniff_frames
-
-    sniff_frames(iface, on_frame, duration, stop=stop)
 def _stream(iface: str):
     """Open the single raw socket used for a whole scan."""
     from .rawsock import packet_socket

@@ -5,7 +5,8 @@ import sys
 
 from ..capture import _classify_eapol_key, _extract_eapol_key, _strip_radiotap
 from ..scan import eapol_hunt as hunt_eapol
-from ..scan import scan_managed, scan_monitor, sort_by_signal, wps_recon
+from ..scan import scan_managed, scan_monitor, sort_by_signal
+from ..scan import wps_recon as filter_wps
 from ._common import resolve_capability
 
 _WPS_HEADER = f"{'BSSID':<18}  {'SSID':<24}  WPS"
@@ -28,7 +29,7 @@ def wps_recon(args: argparse.Namespace) -> int:
                 file=sys.stderr,
                 flush=True,
             )
-        aps = [ap for ap in sort_by_signal(wps_recon(scan_managed(cap.iface))) if ap.wps == "enabled"]
+        aps = [ap for ap in sort_by_signal(filter_wps(scan_managed(cap.iface))) if ap.wps == "enabled"]
     else:
         seen: dict[str, object] = {}
 

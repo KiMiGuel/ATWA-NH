@@ -16,6 +16,7 @@ from ..scan import (
 )
 from ._common import resolve_capability
 
+
 def _format(ap: AccessPoint, show_clients: bool = False, width: int = 80) -> str:
     line = format_ap_line(ap, width, show_clients=show_clients)
     if show_clients and ap.clients:

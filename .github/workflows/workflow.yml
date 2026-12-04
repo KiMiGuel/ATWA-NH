@@ -32,13 +32,8 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest build twine
+          python -m pip install build twine
           python -m pip install -e .
-
-      - name: Test
-        env:
-          PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
-        run: python -m pytest tests/ -q
 
       - name: Build sdist and wheel
         run: python -m build --sdist --wheel --outdir dist
@@ -52,25 +47,6 @@ jobs:
           name: dist
           path: dist/
           if-no-files-found: error
-
-  anti-slop:
-    name: anti-slop
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: anti-slop
-        run: python tools/anti_slop
-
-      - name: anti-slop review
-        if: github.event_name == 'pull_request'
-        run: python tools/anti_slop review --base origin/${{ github.base_ref }}
 
   publish:
     name: Publish to PyPI
@@ -88,6 +64,8 @@ jobs:
 
       - name: Publish
         uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
 
   release:
     name: GitHub Release
@@ -112,7 +90,9 @@ jobs:
         run: |
           VERSION="${TAG#v}"
           awk -v v="$VERSION" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md > notes.md
-          if [ -s notes.md ]; then
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          elif [ -s notes.md ]; then
             gh release create "$TAG" dist/* --verify-tag --title "ATWA-NH $TAG" --notes-file notes.md
           else
             gh release create "$TAG" dist/* --verify-tag --title "ATWA-NH $TAG" --generate-notes

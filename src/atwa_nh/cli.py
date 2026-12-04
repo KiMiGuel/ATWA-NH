@@ -18,7 +18,7 @@ import shutil
 import sys
 import textwrap
 
-from .radio import UnsupportedInterfaceError  # re-exported for callers/tests
+from .radio import UnsupportedInterfaceError as UnsupportedInterfaceError
 from .rawsock import CaptureSocketError
 
 COMMANDS: dict[str, tuple[str, str]] = {
@@ -282,6 +282,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--delay", type=_positive_float, default=0.5, metavar="SECONDS",
         help="delay between PIN attempts (default: 0.5)",
+    )
+    p.add_argument(
+        "--engine", choices=("supplicant", "inhouse"), default="supplicant",
+        help="supplicant: drive wpa_supplicant WPS_REG (default, verified); "
+             "inhouse: pure-Python monitor-mode transport (experimental)",
     )
 
     p = command("eapol-hunt")

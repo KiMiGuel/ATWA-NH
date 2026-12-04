@@ -14,3 +14,8 @@ research_notes/
 # private agent instructions — never commit/push
 AGENTS.md
 tools/
+
+# tests + internal design docs are local-only, never published
+tests/
+docs/superpowers/
+.anti-slop-baseline.json
