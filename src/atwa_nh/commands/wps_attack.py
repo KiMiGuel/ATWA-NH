@@ -14,6 +14,8 @@ import argparse
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 
 from ..radio import Capability
 from ..wps import run_wps_attack, validate_pin
@@ -35,20 +37,26 @@ def _free_interface() -> None:
         print(f"warning: airmon-ng check kill failed: {exc}", file=sys.stderr)
 
 
-def _restore_mode(cap: Capability, original_mode: str) -> None:
-    """Put the adapter back in the mode it had before the WPS attack."""
+@contextmanager
+def _managed_mode(cap: Capability) -> Iterator[Capability]:
+    """Switch to managed mode for the attack, then restore the original mode."""
     from .. import radio
 
+    original_mode = cap.current_mode
+    radio.restore_managed(cap)
     try:
-        if original_mode == "monitor":
-            radio.set_monitor(cap)
-        else:
-            radio.restore_managed(cap)
-    except (OSError, RuntimeError) as exc:
-        print(
-            f"warning: could not restore {cap.iface} to {original_mode}: {exc}",
-            file=sys.stderr,
-        )
+        yield cap
+    finally:
+        try:
+            if original_mode == "monitor":
+                radio.set_monitor(cap)
+            else:
+                radio.restore_managed(cap)
+        except (OSError, RuntimeError) as exc:
+            print(
+                f"warning: could not restore {cap.iface} to {original_mode}: {exc}",
+                file=sys.stderr,
+            )
 
 
 def _load_pins(path: str) -> list[str]:
@@ -108,22 +116,14 @@ def main(args: argparse.Namespace) -> int:
         )
         _free_interface()
 
-    original_mode = cap.current_mode
-    mode_changed = False
+    mode_ctx: AbstractContextManager[Capability]
     if engine == "supplicant":
         print(
             "[info] engine=supplicant: driving wpa_supplicant WPS_REG "
             "(association/EAP/crypto handled by the OS supplicant)",
             file=sys.stderr,
         )
-        from ..radio import restore_managed
-
-        try:
-            restore_managed(cap)
-            mode_changed = True
-        except (OSError, RuntimeError) as exc:
-            print(f"error: cannot switch {cap.iface} to managed mode: {exc}", file=sys.stderr)
-            return 1
+        mode_ctx = _managed_mode(cap)
     else:
         print(
             "[experimental] engine=inhouse: monitor-mode transport is "
@@ -140,19 +140,20 @@ def main(args: argparse.Namespace) -> int:
         print(message, file=sys.stderr, flush=True)
 
     try:
-        result = run_wps_attack(
-            bssid=args.bssid,
-            src_mac=src_mac,
-            iface=cap.iface,
-            pins=pins,
-            duration=args.duration,
-            on_progress=progress,
-            engine=engine,
-            delay=getattr(args, "delay", 1.0),
-        )
-    finally:
-        if mode_changed:
-            _restore_mode(cap, original_mode)
+        with mode_ctx:
+            result = run_wps_attack(
+                bssid=args.bssid,
+                src_mac=src_mac,
+                iface=cap.iface,
+                pins=pins,
+                duration=args.duration,
+                on_progress=progress,
+                engine=engine,
+                delay=getattr(args, "delay", 1.0),
+            )
+    except (OSError, RuntimeError) as exc:
+        print(f"error: WPS attack failed: {exc}", file=sys.stderr)
+        return 1
 
     for msg in result.messages:
         print(f"[info] {msg}", file=sys.stderr)
