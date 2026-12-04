@@ -15,7 +15,6 @@ from .radio import (
     Capability,
     MissingDependenciesError,
     list_interfaces,
-    restore_managed,
     set_channel,
     set_monitor,
 )
@@ -395,9 +394,9 @@ def _wps_menu(
 ) -> None:
     """Run WPS attacks against a picked WPS target until the user goes back.
 
-    The interface chooser leaves the adapter in monitor mode. The wpa_supplicant
-    engine associates in managed mode, so the adapter is switched to managed for
-    that run and back to monitor afterwards; the in-house engine uses monitor mode.
+    Interface mode handling belongs to the wps-attack command: it switches to
+    managed mode for the supplicant engine and restores the original mode on
+    exit. The menu only dispatches the CLI command.
     """
     while True:
         _render_wps(stream, color, target)
@@ -415,15 +414,6 @@ def _wps_menu(
                 file=stream,
             )
             continue
-        if engine == "supplicant":
-            try:
-                restore_managed(cap)
-            except (OSError, subprocess.SubprocessError) as exc:
-                print(
-                    style(f"failed to set managed mode: {exc}", "error", enabled=color),
-                    file=stream,
-                )
-                continue
         argv = [
             "wps-attack", "--iface", cap.iface, "--bssid", target.bssid,
             "--duration", str(_WPS_ATTACK_DURATION), "--engine", engine,
@@ -434,14 +424,6 @@ def _wps_menu(
             pass
         except Exception as exc:
             print(style(f"error: {exc}", "error", enabled=color), file=stream)
-        if engine == "supplicant":
-            try:
-                set_monitor(cap)
-            except (OSError, subprocess.SubprocessError) as exc:
-                print(
-                    style(f"failed to restore monitor mode: {exc}", "warn", enabled=color),
-                    file=stream,
-                )
         ask("press Enter to continue... ")
         print(file=stream)
 
