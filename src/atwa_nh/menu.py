@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import shutil
 import subprocess
 import sys
 import threading
@@ -8,6 +7,7 @@ from dataclasses import replace
 from typing import Callable, TextIO
 
 from . import cli
+from .display import fit_text, format_ap_line, terminal_width
 from .models import AccessPoint
 from .radio import (
     Capability,
@@ -30,6 +30,7 @@ OPTIONS = [
     ("6", "deauth", "Deauthenticate a station"),
     ("7", "verify-capture", "Verify a capture file"),
     ("8", "injection-test", "Check over-the-air injection"),
+    ("9", "wps-attack", "Brute-force WPS PIN (requires target)"),
 ]
 
 
@@ -49,23 +50,25 @@ def _capabilities_label(cap: Capability) -> str:
 def _render_interfaces(
     stream: TextIO, caps: list[Capability], color: bool, allow_sta: bool
 ) -> None:
+    width = terminal_width()
     print(style("ATWA-NH  interface selection", "accent", enabled=color), file=stream)
-    print(style("-" * 28, "border_dim", enabled=color), file=stream)
+    border = "─" * min(28, width - 2)
+    print(style(border, "border_dim", enabled=color), file=stream)
     print("Detected wireless interfaces:", file=stream)
     if caps:
         header = f" {'#':<3}{'IFACE':<10}{'PHY':<8}{'MODE':<10}CAPABILITIES"
-        print(style(header, "muted", enabled=color), file=stream)
+        print(style(fit_text(header, width), "muted", enabled=color), file=stream)
         for index, cap in enumerate(caps, 1):
             row = (
                 f" {index:<3}{cap.iface:<10}{cap.phy:<8}"
                 f"{cap.current_mode:<10}{_capabilities_label(cap)}"
             )
-            print(style(row, "fg", enabled=color), file=stream)
+            print(style(fit_text(row, width), "fg", enabled=color), file=stream)
     else:
         print(style("  (none found)", "warn", enabled=color), file=stream)
     if not allow_sta:
         print(
-            style("  protected Android STA (wlan0) hidden", "muted", enabled=color),
+            style(fit_text("  protected Android STA (wlan0) hidden", width), "muted", enabled=color),
             file=stream,
         )
     hints = ["r) rescan", "q) quit"]
@@ -129,6 +132,7 @@ def select_interface(
 def _render(
     stream: TextIO, color: bool, target: AccessPoint | None = None
 ) -> None:
+    width = terminal_width()
     print(style("ATWA-NH  wireless test menu", "accent", enabled=color), file=stream)
     print(style("-" * 28, "border_dim", enabled=color), file=stream)
     if target is None:
@@ -137,27 +141,24 @@ def _render(
         channel = f" ch={target.channel}" if target.channel is not None else ""
         signal = f" {target.signal} dBm" if target.signal is not None else ""
         ssid = target.ssid or "<hidden>"
-        target_line = f"Target: {ssid} [{target.bssid}]{channel}{signal}"
-    print(style(target_line, "info" if target else "muted", enabled=color), file=stream)
+        wps = " WPS" if target.wps == "enabled" else ""
+        clients = f" ({len(target.clients)} client{'s' if len(target.clients) != 1 else ''})" if target.clients else ""
+        target_line = f"Target: {ssid} [{target.bssid}]{channel}{signal}{wps}{clients}"
+    print(style(fit_text(target_line, width), "info" if target else "muted", enabled=color), file=stream)
     print(file=stream)
-    for key, _, label in OPTIONS:
+    for key, name, label in OPTIONS:
+        # WPS attack is only meaningful once a WPS-enabled target is selected
+        # (after a WPS recon scan), so hide it otherwise.
+        if name == "wps-attack" and (target is None or target.wps != "enabled"):
+            continue
         print(f" {style(key + ')', 'fg', enabled=color)} {label}", file=stream)
     print(f" {style('i)', 'muted', enabled=color)} Change interface", file=stream)
     print(f" {style('0)', 'muted', enabled=color)} Exit", file=stream)
     print(file=stream)
 
 
-def _format_ap(ap: AccessPoint) -> str:
-    signal = "?" if ap.signal is None else str(ap.signal)
-    channel = "?" if ap.channel is None else str(ap.channel)
-    security = ap.security or "?"
-    ssid = ap.ssid or "<hidden>"
-    # Fixed-width fields (no tabs) so output stays aligned regardless of the
-    # terminal's tab-stop settings.
-    return (
-        f"{ap.bssid:<18}  {ssid:<24}  ch={channel:>3}  "
-        f"{security:<8}  {signal:>7} dBm"
-    )
+def _format_ap(ap: AccessPoint, width: int, show_clients: bool = False) -> str:
+    return format_ap_line(ap, width, show_clients=show_clients)
 
 
 def _interactive_scan(
@@ -168,18 +169,24 @@ def _interactive_scan(
     wps_only: bool = False,
     results: list[AccessPoint] | None = None,
 ) -> AccessPoint | None:
-    """Scan until Enter or the timeout, then let the user pick a target AP."""
+    """Scan until Enter or the timeout, then let the user pick a target AP.
+
+    Newly discovered APs are printed live on their own lines so the operator
+    sees targets appear in real time.  The "scanning…" header is printed as a
+    full line *before* the input wait, and the input wait itself uses an empty
+    prompt — this avoids the prompt-string/print interleaving that previously
+    broke lines on narrow mobile terminals.
+    """
     found: dict[str, AccessPoint] = {}
     stop = threading.Event()
+    width = terminal_width()
 
     def on_ap(ap: AccessPoint) -> None:
         if wps_only and ap.wps != "enabled":
             return
         found[ap.bssid] = ap
-        # Print each newly discovered AP on its own line. Appending avoids the
-        # fragile cursor-up redraw that overlaps text when lines wrap at narrow
-        # terminal widths.
-        print(_format_ap(ap), file=stream, flush=True)
+        # Live line per discovered AP so targets are visible during the scan.
+        print(_format_ap(ap, width, show_clients=True), file=stream, flush=True)
 
     def worker() -> None:
         try:
@@ -193,15 +200,18 @@ def _interactive_scan(
 
     print(
         style(
-            f"press Enter to stop and choose a target (auto-stop in {int(SCAN_DURATION)}s)",
+            f"scanning... press Enter to stop and choose a target (auto-stop in {int(SCAN_DURATION)}s)",
             "muted",
             enabled=color,
         ),
         file=stream,
+        flush=True,
     )
     thread = threading.Thread(target=worker, daemon=True)
     thread.start()
-    ask("scanning... Enter to stop> ")
+    # Empty prompt: nothing is printed inline, so live AP lines above are not
+    # corrupted by a lingering prompt string on the same terminal line.
+    ask("")
     stop.set()
     thread.join(timeout=2)
 
@@ -217,13 +227,36 @@ def _interactive_scan(
     )
     entries = sort_by_signal(found.values())
     for index, ap in enumerate(entries, 1):
-        print(f" {index}) {_format_ap(ap)}", file=stream)
+        print(f" {index}) {_format_ap(ap, width, show_clients=True)}", file=stream)
+    if wps_only:
+        print(
+            style(
+                "WPS-enabled targets above. Select one to use with handshake/PMKID/deauth.",
+                "muted",
+                enabled=color,
+            ),
+            file=stream,
+        )
     print(file=stream)
 
     choice = _ask(ask, "target AP [q to skip]: ").lower()
     if not choice.isdigit() or not 1 <= int(choice) <= len(entries):
         return None
     return entries[int(choice) - 1]
+
+
+# Researched optimal per-operation defaults (seconds, or frame/probe counts).
+# Baked in so the menu never prompts for timing/count values on a small screen.
+_DURATIONS: dict[str, float] = {
+    "scan": 10.0,
+    "wps-recon": 15.0,
+    "eapol-hunt": 300.0,
+    "handshake": 60.0,
+    "pmkid": 60.0,
+    "wps-attack": 120.0,
+}
+_DEAUTH_FRAMES = 64
+_INJECTION_PROBES = 30
 
 
 def _collect(
@@ -242,47 +275,99 @@ def _collect(
             print(style("a capture file is required", "warn", enabled=color), file=stream)
             return None
         argv += ["--file", path]
+    elif name in ("handshake", "pmkid") and target is None:
+        print(
+            style(
+                f"no target selected — {name} will capture passively without "
+                f"targeted deauth; scan first to pick a target",
+                "warn",
+                enabled=color,
+            ),
+            file=stream,
+        )
+        argv += ["--duration", str(_DURATIONS[name])]
     elif name in ("handshake", "pmkid") and target is not None:
-        answer = _ask(input_fn, "force re-association? [y/N]: ").lower()
+        clients = sorted(target.clients)
+        if clients:
+            client_list = "  ".join(clients)
+            print(
+                style(
+                    f"known clients for {target.ssid or '<hidden>'} [{target.bssid}]: {client_list}",
+                    "muted",
+                    enabled=color,
+                ),
+                file=stream,
+            )
+        answer = _ask(
+            input_fn,
+            "force re-association (deauth client to capture handshake)? [y/N]: ",
+        ).lower()
         if answer in ("y", "yes"):
-            client = _ask(input_fn, "client MAC [broadcast]: ") or "ff:ff:ff:ff:ff:ff"
+            hint = clients[0] if clients else "ff:ff:ff:ff:ff:ff"
+            client = _ask(
+                input_fn,
+                f"client MAC to deauth [{hint}]: ",
+            ) or hint
             argv += ["--bssid", target.bssid, "--client", client]
-        duration = _ask(input_fn, "duration (s) [5]: ") or "5.0"
-        argv += ["--duration", duration]
+        argv += ["--duration", str(_DURATIONS[name])]
     elif name == "deauth":
         hint = target.bssid if target is not None else None
         prompt = f"BSSID [{hint}]: " if hint else "BSSID: "
         bssid = _ask(input_fn, prompt) or hint or ""
-        client = _ask(input_fn, "client MAC: ")
-        if not bssid or not client:
-            print(style("BSSID and client are required", "warn", enabled=color), file=stream)
+        clients = sorted(target.clients) if target is not None else []
+        if clients:
+            client_list = "  ".join(clients)
+            print(
+                style(
+                    f"known clients for {bssid or '<none>'}: {client_list}",
+                    "muted",
+                    enabled=color,
+                ),
+                file=stream,
+            )
+        client_hint = clients[0] if clients else "ff:ff:ff:ff:ff:ff"
+        client = _ask(
+            input_fn,
+            f"client MAC [{client_hint}]: ",
+        ) or client_hint
+        if not bssid:
+            print(
+                style("BSSID is required", "warn", enabled=color),
+                file=stream,
+            )
             return None
-        count = _ask(input_fn, "frames [64]: ") or "64"
-        argv += ["--bssid", bssid, "--client", client, "--count", count]
+        argv += ["--bssid", bssid, "--client", client, "--count", str(_DEAUTH_FRAMES)]
+    elif name == "wps-attack":
+        if target is None:
+            print(
+                style(
+                    "no target selected — scan first to pick a WPS target",
+                    "warn",
+                    enabled=color,
+                ),
+                file=stream,
+            )
+            return None
+        if target.wps != "enabled":
+            print(
+                style(
+                    f"target {target.ssid or '<hidden>'} does not advertise WPS",
+                    "warn",
+                    enabled=color,
+                ),
+                file=stream,
+            )
+            return None
+        argv += ["--bssid", target.bssid, "--duration", str(_DURATIONS[name])]
     elif name == "injection-test":
         bssid = _ask(input_fn, "BSSID [any]: ")
-        count = _ask(input_fn, "probes [30]: ") or "30"
-        argv += ["--count", count]
+        argv += ["--count", str(_INJECTION_PROBES)]
         if bssid:
             argv += ["--bssid", bssid]
     else:
-        defaults = {"scan": "10.0", "wps-recon": "15.0", "eapol-hunt": "300.0",
-                    "handshake": "60.0", "pmkid": "60.0"}
-        duration = _ask(input_fn, f"duration (s) [{defaults[name]}]: ") or defaults[name]
-        argv += ["--duration", duration]
+        argv += ["--duration", str(_DURATIONS[name])]
 
     return argv
-
-
-def _terminal_width() -> int:
-    try:
-        return max(20, shutil.get_terminal_size().columns)
-    except (AttributeError, OSError, ValueError):
-        return 80
-
-
-def _fit(text: str, width: int) -> str:
-    return text if len(text) <= width else text[: width - 1] + "\u2026"
 
 
 def _choose_target(

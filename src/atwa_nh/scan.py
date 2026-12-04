@@ -126,13 +126,23 @@ def _strip_radiotap(raw: bytes) -> bytes:
 def parse_beacon(raw: bytes) -> AccessPoint | None:
     info = parse_radiotap(raw)
     frame = raw[info.length :] if info is not None else raw
+    if len(frame) < 24:
+        return None
+    # Fast path: check the 802.11 frame control field before constructing a
+    # dpkt object.  We only care about management frames (type 0) that are
+    # beacons (subtype 0x08) or probe responses (subtype 0x05).  Data, control
+    # and other management frames are rejected here, avoiding the dpkt parse
+    # cost on every frame under busy traffic.
+    fc = frame[0] | (frame[1] << 8)
+    if (fc >> 2) & 0x3 != 0:  # not a management frame
+        return None
+    if (fc >> 4) & 0xF not in (0x08, 0x05):  # not beacon or probe response
+        return None
     try:
         # dpkt stops its IE loop when exactly four bytes remain, which hides a
         # final RSN/WPA IE on short frames. A small pad keeps it visible.
         dot = ieee80211.IEEE80211(frame + b"\x00" * 4)
     except (dpkt.NeedData, dpkt.UnpackError, dpkt.Error, IndexError, struct.error, ValueError):
-        return None
-    if dot.type != 0 or dot.subtype not in (0x08, 0x05):
         return None
     mgmt = getattr(dot, "mgmt", None)
     beacon = getattr(dot, "beacon", None) or getattr(dot, "probe_resp", None)
@@ -404,7 +414,9 @@ def scan_monitor(
             if remaining <= 0:
                 break
             try:
+                hop_start = time.monotonic()
                 set_channel(cap, channel)
+                hop_ms = (time.monotonic() - hop_start) * 1000
             except Exception:
                 if channel not in blocked:
                     blocked.append(channel)
@@ -415,6 +427,13 @@ def scan_monitor(
                         flush=True,
                     )
                 continue
+            if verbose >= 2:
+                print(
+                    f"[verbose] channel {channel} tuned in {hop_ms:.0f}ms "
+                    f"({min(per_channel, remaining):.2f}s dwell)",
+                    file=sys.stderr,
+                    flush=True,
+                )
             if verbose >= 1:
                 print(
                     f"[verbose] hopping to channel {channel} "

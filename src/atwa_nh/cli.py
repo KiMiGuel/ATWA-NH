@@ -25,6 +25,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "scan": ("atwa_nh.commands.scan:main", "Scan access points"),
     "injection-test": ("atwa_nh.commands.active:injection_test", "Check whether the adapter can really inject"),
     "wps-recon": ("atwa_nh.commands.recon:wps_recon", "WPS reconnaissance"),
+    "wps-attack": ("atwa_nh.commands.wps_attack:main", "WPS PIN brute-force attack"),
     "eapol-hunt": ("atwa_nh.commands.recon:eapol_hunt", "Hunt EAPOL frames"),
     "handshake": ("atwa_nh.commands.capture:handshake", "Capture a 4-way handshake"),
     "pmkid": ("atwa_nh.commands.capture:pmkid", "Capture PMKIDs"),
@@ -37,6 +38,7 @@ _DESCRIPTIONS: dict[str, str] = {
     "scan": "Passive monitor-mode scan with channel hopping. Without monitor mode, falls back to a managed 'iw dev scan'.",
     "injection-test": "Send probe requests on the selected adapter and count replies. Delivery is reported honestly: syscall acceptance is not proof of over-the-air transmission.",
     "wps-recon": "List access points that advertise WPS. Uses the same scan paths as 'scan'.",
+    "wps-attack": "Brute-force WPS PIN against a target AP. Requires monitor mode and injection.",
     "eapol-hunt": "Passively sniff for EAPOL frames on the selected adapter for a bounded time.",
     "handshake": "Capture EAPOL frames to a pcap under the resolved output directory. Use --outfile to choose an exact destination.",
     "pmkid": "Capture EAPOL frames to a pcap under the resolved output directory. Use --outfile to choose an exact destination.",
@@ -265,6 +267,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--duration", type=_positive_float, default=15.0, metavar="SECONDS",
                    help="sniffing time (default: 15)")
     p.add_argument("--managed", action="store_true", help="force a managed-mode scan")
+
+    p = command("wps-attack")
+    _add_common(p)
+    p.add_argument("--bssid", type=_mac, required=True, help="target AP MAC address")
+    p.add_argument(
+        "--duration", type=_positive_float, default=60.0, metavar="SECONDS",
+        help="attack duration in seconds (default: 60)",
+    )
+    p.add_argument(
+        "--pins", type=str, metavar="FILE",
+        help="file with one PIN per line (default: BSSID-derived candidates)",
+    )
+    p.add_argument(
+        "--delay", type=_positive_float, default=0.5, metavar="SECONDS",
+        help="delay between PIN attempts (default: 0.5)",
+    )
 
     p = command("eapol-hunt")
     _add_common(p)
