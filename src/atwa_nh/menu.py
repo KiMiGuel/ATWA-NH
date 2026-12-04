@@ -10,10 +10,12 @@ from typing import TextIO
 from . import cli
 from .display import fit_text, format_ap_line, terminal_width
 from .models import AccessPoint
+from .paths import resolve_outdir
 from .radio import (
     Capability,
     MissingDependenciesError,
     list_interfaces,
+    restore_managed,
     set_channel,
     set_monitor,
 )
@@ -30,9 +32,14 @@ OPTIONS = [
     ("5", "eapol-hunt", "Hunt EAPOL frames"),
     ("6", "deauth", "Deauthenticate a station"),
     ("7", "verify-capture", "Verify a capture file"),
-    ("8", "injection-test", "Check over-the-air injection"),
-    ("9", "wps-attack", "Brute-force WPS PIN (requires target)"),
 ]
+
+# WPS attacks offered once a WPS-enabled target is picked via option 2.
+_WPS_OPTIONS = [
+    ("1", "supplicant", "Brute-force WPS PIN (wpa_supplicant engine)"),
+    ("2", "inhouse", "Brute-force WPS PIN (in-house engine, experimental)"),
+]
+_CAPTURE_SUFFIXES = (".pcap", ".cap", ".22000")
 
 
 def _ask(input_fn: Callable[[str], str], prompt: str) -> str:
@@ -147,14 +154,23 @@ def _render(
         target_line = f"Target: {ssid} [{target.bssid}]{channel}{signal}{wps}{clients}"
     print(style(fit_text(target_line, width), "info" if target else "muted", enabled=color), file=stream)
     print(file=stream)
-    for key, name, label in OPTIONS:
-        # WPS attack is only meaningful once a WPS-enabled target is selected
-        # (after a WPS recon scan), so hide it otherwise.
-        if name == "wps-attack" and (target is None or target.wps != "enabled"):
-            continue
+    for key, _, label in OPTIONS:
         print(f" {style(key + ')', 'fg', enabled=color)} {label}", file=stream)
     print(f" {style('i)', 'muted', enabled=color)} Change interface", file=stream)
     print(f" {style('0)', 'muted', enabled=color)} Exit", file=stream)
+    print(file=stream)
+
+
+def _render_wps(stream: TextIO, color: bool, target: AccessPoint) -> None:
+    print(style("ATWA-NH  WPS attack menu", "accent", enabled=color), file=stream)
+    print(style("-" * 28, "border_dim", enabled=color), file=stream)
+    ssid = target.ssid or "<hidden>"
+    line = f"Target: {ssid} [{target.bssid}]"
+    print(style(fit_text(line, terminal_width()), "info", enabled=color), file=stream)
+    print(file=stream)
+    for key, _, label in _WPS_OPTIONS:
+        print(f" {style(key + ')', 'fg', enabled=color)} {label}", file=stream)
+    print(f" {style('q)', 'muted', enabled=color)} Back to main menu", file=stream)
     print(file=stream)
 
 
@@ -232,7 +248,7 @@ def _interactive_scan(
     if wps_only:
         print(
             style(
-                "WPS-enabled targets above. Select one to use with handshake/PMKID/deauth.",
+                "Select one to open the WPS attack menu (or use it with handshake/PMKID/deauth).",
                 "muted",
                 enabled=color,
             ),
@@ -254,10 +270,41 @@ _DURATIONS: dict[str, float] = {
     "eapol-hunt": 300.0,
     "handshake": 60.0,
     "pmkid": 60.0,
-    "wps-attack": 120.0,
 }
 _DEAUTH_FRAMES = 64
-_INJECTION_PROBES = 30
+_WPS_ATTACK_DURATION = 120.0
+
+
+def _pick_capture(
+    input_fn: Callable[[str], str], stream: TextIO, color: bool
+) -> str | None:
+    """List the captures saved in the output directory and return the chosen file."""
+    root = resolve_outdir()
+    files = (
+        sorted(path for path in root.iterdir() if path.suffix in _CAPTURE_SUFFIXES)
+        if root.is_dir()
+        else []
+    )
+    if not files:
+        print(style(f"no capture files in {root}", "warn", enabled=color), file=stream)
+        return None
+    print(style(f"capture files in {root}:", "muted", enabled=color), file=stream)
+    for index, path in enumerate(files, 1):
+        print(f" {index}) {path.name}", file=stream)
+    while True:
+        choice = _ask(input_fn, f"capture file [1-{len(files)}, q to cancel]: ").lower()
+        if choice in ("q", "quit", ""):
+            return None
+        if choice.isdigit() and 1 <= int(choice) <= len(files):
+            return str(files[int(choice) - 1])
+        print(
+            style(
+                f"Invalid selection. Choose 1-{len(files)} or q to cancel.",
+                "error",
+                enabled=color,
+            ),
+            file=stream,
+        )
 
 
 def _collect(
@@ -271,9 +318,8 @@ def _collect(
     argv = [name, "--iface", iface]
 
     if name == "verify-capture":
-        path = _ask(input_fn, "capture file: ")
-        if not path:
-            print(style("a capture file is required", "warn", enabled=color), file=stream)
+        path = _pick_capture(input_fn, stream, color)
+        if path is None:
             return None
         argv += ["--file", path]
     elif name in ("handshake", "pmkid") and target is None:
@@ -338,37 +384,66 @@ def _collect(
             )
             return None
         argv += ["--bssid", bssid, "--client", client, "--count", str(_DEAUTH_FRAMES)]
-    elif name == "wps-attack":
-        if target is None:
-            print(
-                style(
-                    "no target selected — scan first to pick a WPS target",
-                    "warn",
-                    enabled=color,
-                ),
-                file=stream,
-            )
-            return None
-        if target.wps != "enabled":
-            print(
-                style(
-                    f"target {target.ssid or '<hidden>'} does not advertise WPS",
-                    "warn",
-                    enabled=color,
-                ),
-                file=stream,
-            )
-            return None
-        argv += ["--bssid", target.bssid, "--duration", str(_DURATIONS[name])]
-    elif name == "injection-test":
-        bssid = _ask(input_fn, "BSSID [any]: ")
-        argv += ["--count", str(_INJECTION_PROBES)]
-        if bssid:
-            argv += ["--bssid", bssid]
     else:
         argv += ["--duration", str(_DURATIONS[name])]
 
     return argv
+
+
+def _wps_menu(
+    ask: Callable[[str], str], stream: TextIO, color: bool, cap: Capability, target: AccessPoint
+) -> None:
+    """Run WPS attacks against a picked WPS target until the user goes back.
+
+    The interface chooser leaves the adapter in monitor mode. The wpa_supplicant
+    engine associates in managed mode, so the adapter is switched to managed for
+    that run and back to monitor afterwards; the in-house engine uses monitor mode.
+    """
+    while True:
+        _render_wps(stream, color, target)
+        choice = _ask(ask, "wps> ").lower()
+        if choice in ("q", "quit", "", "0"):
+            return
+        engine = next((item[1] for item in _WPS_OPTIONS if item[0] == choice), None)
+        if engine is None:
+            print(
+                style(
+                    f"Invalid selection. Choose 1-{len(_WPS_OPTIONS)} or q.",
+                    "error",
+                    enabled=color,
+                ),
+                file=stream,
+            )
+            continue
+        if engine == "supplicant":
+            try:
+                restore_managed(cap)
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(
+                    style(f"failed to set managed mode: {exc}", "error", enabled=color),
+                    file=stream,
+                )
+                continue
+        argv = [
+            "wps-attack", "--iface", cap.iface, "--bssid", target.bssid,
+            "--duration", str(_WPS_ATTACK_DURATION), "--engine", engine,
+        ]
+        try:
+            cli.main(argv)
+        except SystemExit:
+            pass
+        except Exception as exc:
+            print(style(f"error: {exc}", "error", enabled=color), file=stream)
+        if engine == "supplicant":
+            try:
+                set_monitor(cap)
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(
+                    style(f"failed to restore monitor mode: {exc}", "warn", enabled=color),
+                    file=stream,
+                )
+        ask("press Enter to continue... ")
+        print(file=stream)
 
 
 def _choose_target(
@@ -451,6 +526,11 @@ def run_menu(
                             style(f"could not set channel: {exc}", "warn", enabled=use_color),
                             file=stream,
                         )
+                if choice == "2":
+                    # Picking a WPS target leads straight into the WPS menu.
+                    if target is not None:
+                        _wps_menu(ask, stream, use_color, selected, target)
+                    continue
                 ask("press Enter to continue... ")
                 print(file=stream)
                 continue
