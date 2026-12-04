@@ -243,23 +243,35 @@ def _sniff_frames(iface: str, on_frame, duration: float, stop=None, sock=None) -
 MAX_EAPOL_FRAMES = 256
 EAPOL_ETHERTYPE = b"\x88\x8e"
 LLC_SNAP_EAPOL = b"\xaa\xaa\x03\x00\x00\x00" + EAPOL_ETHERTYPE
+_LLC_SNAP_EAPOL_KEY = b"\xaa\xaa\x03\x00\x00\x00\x00\x00" + EAPOL_ETHERTYPE
 
 
 def is_eapol_frame(raw: bytes) -> bool:
-    """True only for a real 802.11 frame carrying EAPOL.
+    """True only for a data frame carrying EAPOL at the LLC/SNAP offset.
 
-    A bare ``88 8e`` byte pair also occurs at random inside SSIDs and radiotap
-    fields, so it is not enough on its own.
+    A bare ``88 8e`` pair also occurs at random inside SSIDs, radiotap fields
+    and payloads, so searching the whole body produces false positives.
     """
     info = parse_radiotap(raw)
     body = raw[info.length :] if info is not None else raw
-    if LLC_SNAP_EAPOL in body:
-        return True
+    if len(body) < 32:
+        return False
+    fc = body[0] | (body[1] << 8)
+    if (fc >> 2) & 0x3 != 2:  # 802.11 data frame
+        return False
+    # QoS data carries a 2-byte QoS field before the LLC/SNAP header.
+    offset = 26 if (fc >> 4) & 0x8 else 24
     return (
-        len(body) >= 24
-        and body[0] & 0x0C == 0x08  # data frame
-        and EAPOL_ETHERTYPE in body
+        body[offset : offset + len(LLC_SNAP_EAPOL)] == LLC_SNAP_EAPOL
+        or body[offset : offset + len(_LLC_SNAP_EAPOL_KEY)] == _LLC_SNAP_EAPOL_KEY
     )
+
+
+def _station_label(mac: bytes) -> str:
+    """Describe a MAC, or ``n/a`` for multicast/broadcast/unspecified addresses."""
+    if len(mac) != 6 or not any(mac) or mac[0] & 1:
+        return "n/a"
+    return ":".join(f"{byte:02x}" for byte in mac)
 
 
 def sort_by_signal(aps) -> list[AccessPoint]:
@@ -455,8 +467,8 @@ def eapol_hunt(cap: Capability, duration: float, verbose: int = 0, sniff=None) -
         if verbose >= 2:
             body = _strip_radiotap(raw)
             if len(body) >= 24:
-                sta = ":".join(f"{b:02x}" for b in body[4:10])
-                ap = ":".join(f"{b:02x}" for b in body[10:16])
+                sta = _station_label(body[4:10])
+                ap = _station_label(body[10:16])
                 print(
                     f"[verbose] EAPOL frame  sta={sta}  ap={ap}  ({len(raw)} bytes)",
                     file=sys.stderr,

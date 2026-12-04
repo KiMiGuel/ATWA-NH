@@ -38,7 +38,9 @@ _DESCRIPTIONS: dict[str, str] = {
     "scan": "Passive monitor-mode scan with channel hopping. Without monitor mode, falls back to a managed 'iw dev scan'.",
     "injection-test": "Send probe requests on the selected adapter and count replies. Delivery is reported honestly: syscall acceptance is not proof of over-the-air transmission.",
     "wps-recon": "List access points that advertise WPS. Uses the same scan paths as 'scan'.",
-    "wps-attack": "Brute-force WPS PIN against a target AP. Requires monitor mode and injection.",
+    "wps-attack": "Brute-force WPS PIN against a target AP. The supplicant engine temporarily "
+                  "switches the adapter to managed mode and restores it on exit; killing "
+                  "conflicting processes is opt-in with --free-interface.",
     "eapol-hunt": "Passively sniff for EAPOL frames on the selected adapter for a bounded time.",
     "handshake": "Capture EAPOL frames to a pcap under the resolved output directory. Use --outfile to choose an exact destination.",
     "pmkid": "Capture EAPOL frames to a pcap under the resolved output directory. Use --outfile to choose an exact destination.",
@@ -288,6 +290,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="supplicant: drive wpa_supplicant WPS_REG (default, verified); "
              "inhouse: pure-Python monitor-mode transport (experimental)",
     )
+    p.add_argument(
+        "--free-interface", action="store_true",
+        help="opt in to airmon-ng check kill before WPS; WARNING: this may stop "
+             "Android's own wpa_supplicant and drop the phone's Wi-Fi",
+    )
 
     p = command("eapol-hunt")
     _add_common(p)
@@ -372,6 +379,11 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(requested)
     try:
         return _dispatch(args)
+    except KeyboardInterrupt:
+        if os.environ.get("ATWA_NH_DEBUG"):
+            raise
+        print("interrupted", file=sys.stderr, flush=True)
+        return 130
     except CaptureSocketError as exc:
         _report_error(str(exc), CAPTURE_SOCKET_HINT)
         return 1

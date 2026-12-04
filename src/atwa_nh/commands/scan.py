@@ -27,9 +27,9 @@ def _format(ap: AccessPoint, show_clients: bool = False, width: int = 80) -> str
 
 
 def _header(show_clients: bool = False, width: int = 80) -> None:
-    bssid_w = min(17, width - 10)
-    ssid_w = min(20, max(5, width - bssid_w - 20))
-    header = f"{'BSSID':<{bssid_w}}  {'SSID':<{ssid_w}}  {'CH':>3}  {'SEC':<3}  {'SIGNAL':>7}"
+    # Keep the column order identical to format_ap_line(): BSSID, channel,
+    # signal, security, then SSID. Rows use two spaces between fields.
+    header = f"{'BSSID':<17}  {'CH':>4}  {'SIGNAL':>7}  {'SEC':<8}  SSID"
     if show_clients and len(header) + 10 <= width:
         header += "  CLIENTS"
     print(header[:width], flush=True)

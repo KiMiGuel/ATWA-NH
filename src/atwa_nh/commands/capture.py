@@ -7,6 +7,7 @@ from pathlib import Path
 from ..capture import (
     capture_handshake,
     capture_pmkid,
+    pcap_has_eapol,
     summarize_capture,
     verify_capture,
 )
@@ -89,6 +90,8 @@ def verify(args: argparse.Namespace) -> int:
         print("invalid")
         return 1
     print("valid")
+    if not pcap_has_eapol(path):
+        print("note: no EAPOL frames in this capture", file=sys.stderr)
     if getattr(args, "detail", False):
         summary = summarize_capture(path)
         print(

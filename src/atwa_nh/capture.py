@@ -43,28 +43,32 @@ class InjectionUnsupportedError(RuntimeError):
     """The selected adapter cannot inject frames."""
 
 
-def _pcap_write(path: Path, frames: list[bytes]) -> None:
+def _pcap_write(path: Path, frames: list[tuple[float, bytes]]) -> None:
+    """Write frames with the wall-clock time at which each was received."""
     with path.open("wb") as handle:
         handle.write(
             struct.pack("<IHHIIII", PCAP_MAGIC, 2, 4, 0, 0, 65535, LINKTYPE_IEEE802_11_RADIOTAP)
         )
-        for raw in frames:
-            now = time.time()
-            seconds = int(now)
-            microseconds = int((now - seconds) * 1_000_000)
+        for received_at, raw in frames:
+            seconds = int(received_at)
+            microseconds = int((received_at - seconds) * 1_000_000)
             handle.write(struct.pack("<IIII", seconds, microseconds, len(raw), len(raw)))
             handle.write(raw)
 
 
+def _pcap_endian(data: bytes) -> str | None:
+    """Return the struct byte order of a classic pcap, or None if unknown."""
+    if data[:4] == b"\xd4\xc3\xb2\xa1":
+        return "<"
+    if data[:4] == b"\xa1\xb2\xc3\xd4":
+        return ">"
+    return None
+
+
 def _iter_pcap_frames(data: bytes):
     """Yield captured frames from a classic pcap, either byte order."""
-    if len(data) < 24:
-        return
-    if data[:4] == b"\xd4\xc3\xb2\xa1":
-        endian = "<"
-    elif data[:4] == b"\xa1\xb2\xc3\xd4":
-        endian = ">"
-    else:
+    endian = _pcap_endian(data)
+    if endian is None:
         return
     offset = 24
     while offset + 16 <= len(data):
@@ -77,25 +81,31 @@ def _iter_pcap_frames(data: bytes):
 
 
 def verify_capture(path: Path | str) -> bool:
-    """Compatibility check: well-formed pcap containing EAPOL bytes.
+    """True when *path* is a structurally valid classic pcap.
 
-    This intentionally stays permissive: callers that need to know whether a
-    handshake or PMKID is actually present should use summarize_capture().
+    A capture with no frames is still valid; use :func:`pcap_has_eapol` to
+    distinguish "empty but well formed" from "contains EAPOL traffic".
     """
     data = Path(path).read_bytes()
-    if len(data) < 24 or struct.unpack_from("<I", data, 0)[0] != PCAP_MAGIC:
+    endian = _pcap_endian(data)
+    if endian is None or len(data) < 24:
         return False
     offset = 24
-    found = False
     while offset + 16 <= len(data):
-        _, _, included, _ = struct.unpack_from("<IIII", data, offset)
+        _, _, included, _ = struct.unpack_from(endian + "IIII", data, offset)
         offset += 16
         if included <= 0 or offset + included > len(data):
             return False
-        if EAPOL_ETHERTYPE in data[offset : offset + included]:
-            found = True
         offset += included
-    return found
+    return True
+
+
+def pcap_has_eapol(path: Path | str) -> bool:
+    """True when at least one frame in a pcap carries the EAPOL ethertype."""
+    return any(
+        EAPOL_ETHERTYPE in frame
+        for frame in _iter_pcap_frames(Path(path).read_bytes())
+    )
 
 
 def _extract_eapol_key(frame: bytes) -> bytes | None:
@@ -322,7 +332,7 @@ def prune_empty_captures(directory: Path | str | None = None) -> int:
         if not path.name.startswith(CAPTURE_PREFIXES):
             continue
         try:
-            if not verify_capture(path):
+            if not pcap_has_eapol(path):
                 path.unlink()
                 removed += 1
         except OSError:
@@ -335,13 +345,13 @@ def _capture_eapol(
     verbose: int = 0, bssid: str | None = None, client: str | None = None,
     count: int = 3,
 ) -> Path:
-    frames: list[bytes] = []
+    frames: list[tuple[float, bytes]] = []
     full = threading.Event()
 
     def on_frame(raw: bytes) -> None:
         if EAPOL_ETHERTYPE not in _strip_radiotap(raw):
             return
-        frames.append(raw)
+        frames.append((time.time(), raw))
         if verbose >= 2:
             body = _strip_radiotap(raw)
             if len(body) >= 24:

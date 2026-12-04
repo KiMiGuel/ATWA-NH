@@ -11,13 +11,18 @@ from __future__ import annotations
 import shutil
 from dataclasses import dataclass
 
-REQUIRED_BINARIES = ("iw", "ip", "ethtool", "pkill")
+REQUIRED_BINARIES = ("iw", "ip")
 
 TOOL_INFO = {
     "iw": {"feature": "monitor mode, channel control", "install": "apt install -y iw"},
     "ip": {"feature": "interface up/down", "install": "apt install -y iproute2"},
-    "ethtool": {"feature": "driver detection, permanent MAC", "install": "apt install -y ethtool"},
-    "pkill": {"feature": "killing interfering processes", "install": "apt install -y procps"},
+    # Only used by the explicit, opt-in --free-interface WPS workflow. It is
+    # deliberately optional: running it unconditionally kills Android's own
+    # wpa_supplicant and drops the phone's Wi-Fi.
+    "airmon-ng": {
+        "feature": "free an interface for WPS (opt-in --free-interface)",
+        "install": "apt install -y aircrack-ng",
+    },
     # Optional accelerators — missing one disables a feature, not the core tool.
     "hcxpcapngtool": {"feature": "convert captures to hashcat 22000 format", "install": "apt install -y hcxtools"},
     "aircrack-ng": {"feature": "password cracking (raw .cap)", "install": "apt install -y aircrack-ng"},

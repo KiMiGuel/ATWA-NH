@@ -39,11 +39,21 @@ def _frequencies(wiphy: Any) -> set[int]:
     return bands
 
 
+def _attr_names(value: Any) -> list[str]:
+    """Accept both pyroute2's ``.value`` wrapper and its plain-list form."""
+    if value is None:
+        return []
+    names = getattr(value, "value", None)
+    return list(value if names is None else names)
+
+
 def _wiphy_info(wiphy: Any) -> dict[str, set[Any]]:
-    iftypes = wiphy.get_attr("supported_iftypes")
-    modes = {_mode_name(name) for name in (iftypes.value if iftypes else [])}
-    commands = wiphy.get_attr("supported_commands")
-    command_names = {name[len(_CMD_PREFIX) :] for name in (commands.value if commands else []) if name.startswith(_CMD_PREFIX)}
+    modes = {_mode_name(name) for name in _attr_names(wiphy.get_attr("supported_iftypes"))}
+    command_names = {
+        name[len(_CMD_PREFIX) :]
+        for name in _attr_names(wiphy.get_attr("supported_commands"))
+        if name.startswith(_CMD_PREFIX)
+    }
     return {
         "modes": modes,
         "commands": command_names,
@@ -57,6 +67,11 @@ def inventory() -> tuple[dict[str, tuple[str, str]], dict[str, dict[str, set[Any
     wiphys: dict[str, dict[str, set[Any]]] = {}
     with IW() as iw:
         for iface, (ifindex, phy, *_unused) in iw.get_interfaces_dict().items():
+            # Android reports an unnamed P2P device with no ifindex. Querying
+            # its type raises NetlinkError and would discard the whole
+            # inventory, forcing the slower iw/ip fallback.
+            if iface is None or ifindex is None:
+                continue
             dev_info[iface] = (phy, _mode_name(iw.get_interface_type(ifindex)))
         for wiphy in iw.list_wiphy():
             phy_index = wiphy.get_attr("NL80211_ATTR_WIPHY")
@@ -70,7 +85,7 @@ def set_type(iface: str, mode: str) -> None:
     """Set an interface's nl80211 type (e.g. monitor or station)."""
     with IW() as iw:
         devices = iw.get_interfaces_dict()
-        if iface not in devices:
+        if iface not in devices or devices[iface][0] is None:
             raise LookupError(f"{iface} is not a wireless interface")
         iw.set_interface_type(devices[iface][0], mode)
 

@@ -11,9 +11,11 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import shutil
 import subprocess
 import sys
 
+from ..radio import Capability
 from ..wps import run_wps_attack, validate_pin
 from ._common import resolve_capability
 
@@ -21,16 +23,32 @@ from ._common import resolve_capability
 def _free_interface() -> None:
     """Stop processes that would fight wpa_supplicant for the adapter.
 
-    NetHunter-standard: NetworkManager / stray wpa_supplicant hold the radio
-    and block our own managed-mode wpa_supplicant from associating.
+    Only called with the explicit ``--free-interface`` opt-in: airmon-ng kills
+    every matching wpa_supplicant, including Android's own process for wlan0.
     """
     try:
         subprocess.run(
             ["airmon-ng", "check", "kill"],
             check=False, capture_output=True, timeout=20,
         )
-    except (OSError, subprocess.SubprocessError):
-        pass
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"warning: airmon-ng check kill failed: {exc}", file=sys.stderr)
+
+
+def _restore_mode(cap: Capability, original_mode: str) -> None:
+    """Put the adapter back in the mode it had before the WPS attack."""
+    from .. import radio
+
+    try:
+        if original_mode == "monitor":
+            radio.set_monitor(cap)
+        else:
+            radio.restore_managed(cap)
+    except (OSError, RuntimeError) as exc:
+        print(
+            f"warning: could not restore {cap.iface} to {original_mode}: {exc}",
+            file=sys.stderr,
+        )
 
 
 def _load_pins(path: str) -> list[str]:
@@ -78,13 +96,34 @@ def main(args: argparse.Namespace) -> int:
             print(f"error: cannot read MAC for {cap.iface}", file=sys.stderr)
             return 1
 
+    free_interface = getattr(args, "free_interface", False)
+    if free_interface and shutil.which("airmon-ng") is None:
+        print("error: airmon-ng is required with --free-interface", file=sys.stderr)
+        return 1
+    if free_interface:
+        print(
+            "[warning] --free-interface runs airmon-ng check kill; this can stop "
+            "Android's own wpa_supplicant and drop the phone's Wi-Fi",
+            file=sys.stderr,
+        )
+        _free_interface()
+
+    original_mode = cap.current_mode
+    mode_changed = False
     if engine == "supplicant":
         print(
             "[info] engine=supplicant: driving wpa_supplicant WPS_REG "
             "(association/EAP/crypto handled by the OS supplicant)",
             file=sys.stderr,
         )
-        _free_interface()
+        from ..radio import restore_managed
+
+        try:
+            restore_managed(cap)
+            mode_changed = True
+        except (OSError, RuntimeError) as exc:
+            print(f"error: cannot switch {cap.iface} to managed mode: {exc}", file=sys.stderr)
+            return 1
     else:
         print(
             "[experimental] engine=inhouse: monitor-mode transport is "
@@ -100,16 +139,20 @@ def main(args: argparse.Namespace) -> int:
     def progress(message: str) -> None:
         print(message, file=sys.stderr, flush=True)
 
-    result = run_wps_attack(
-        bssid=args.bssid,
-        src_mac=src_mac,
-        iface=cap.iface,
-        pins=pins,
-        duration=args.duration,
-        on_progress=progress,
-        engine=engine,
-        delay=getattr(args, "delay", 1.0),
-    )
+    try:
+        result = run_wps_attack(
+            bssid=args.bssid,
+            src_mac=src_mac,
+            iface=cap.iface,
+            pins=pins,
+            duration=args.duration,
+            on_progress=progress,
+            engine=engine,
+            delay=getattr(args, "delay", 1.0),
+        )
+    finally:
+        if mode_changed:
+            _restore_mode(cap, original_mode)
 
     for msg in result.messages:
         print(f"[info] {msg}", file=sys.stderr)
