@@ -62,12 +62,12 @@ def _capture(args: argparse.Namespace, kind: str) -> int:
         )
         return 1
     if getattr(args, "hashcat", False):
-        hc = summary.hashcat_16800()
+        hc = summary.hashcat_22000()
         if hc:
             print(hc)
         elif summary.pmkid:
             print(
-                "note: PMKID detected but missing fields for hashcat output",
+                "note: PMKID detected but no ESSID in the capture for a hashcat line",
                 file=sys.stderr,
             )
     return _describe(summary, kind)
@@ -101,7 +101,14 @@ def verify(args: argparse.Namespace) -> int:
         )
         print(
             f"  bssids={','.join(sorted(summary.bssids)) or 'none'}  "
+            f"essid={summary.essid or 'none'}  "
             f"handshake={'complete' if summary.handshake_complete else 'incomplete'}"
+        )
+        pairs = ",".join(summary.message_pairs) or "none"
+        print(
+            f"  crackable={'yes' if summary.handshake_crackable or summary.pmkid else 'no'}"
+            f"  message-pairs={pairs}"
+            f"  pmkid={'yes' if summary.pmkid else 'no'}"
         )
         if summary.krack_suspicious:
             print(
@@ -110,12 +117,12 @@ def verify(args: argparse.Namespace) -> int:
                 "— key-reinstallation precondition, NOT proof of an attack"
             )
         if getattr(args, "hashcat", False):
-            hc = summary.hashcat_16800()
+            hc = summary.hashcat_22000()
             if hc:
-                print(f"  hashcat-16800: {hc}")
+                print(f"  hashcat-22000: {hc}")
             elif summary.pmkid:
                 print(
-                    "  note: PMKID detected but missing fields for hashcat output",
+                    "  note: PMKID detected but no ESSID in the capture for a hashcat line",
                     file=sys.stderr,
                 )
     return 0

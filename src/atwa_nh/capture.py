@@ -267,18 +267,57 @@ def _classify_eapol_key(body: bytes, previous: str | None) -> tuple[str | None, 
     return "other", pmkid
 
 
-def summarize_capture(path: Path | str) -> CaptureSummary:
-    """Inspect a pcap and report EAPOL-Key messages, PMKIDs and BSSIDs.
+def _essid_from_beacon(body: bytes) -> str | None:
+    """SSID from a beacon / probe-response management frame, if present.
 
-    When a PMKID-bearing EAPOL-Key M1 is found, also extracts the PMKID
-    value, ANonce and station/AP MACs so the capture can be expressed as a
-    hashcat mode 16800 (PMKID) line.
+    The SSID element (id 0) is always the first tagged parameter, at offset 36
+    = 24-byte MAC header + 12-byte fixed params (timestamp, interval, caps).
+    """
+    offset = 36
+    if len(body) < offset + 2 or body[offset] != 0:
+        return None
+    length = body[offset + 1]
+    ssid = body[offset + 2 : offset + 2 + length]
+    if length == 0 or len(ssid) != length:
+        return None
+    try:
+        return ssid.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _message_pairs(rc_by_msg: dict[str, list[int]]) -> list[str]:
+    """Crackable 4-way pairs, by the replay-counter relationship between frames.
+
+    M1/M2 share a replay counter; M3 increments it by one; M3/M4 share it. A
+    pair is reported when two frames carry the expected relationship.
+    """
+    m1, m2, m3, m4 = (rc_by_msg.get(k, []) for k in ("M1", "M2", "M3", "M4"))
+    pairs: list[str] = []
+    if any(a == b for a in m1 for b in m2):
+        pairs.append("M1M2")
+    if any(b + 1 == c for b in m2 for c in m3):
+        pairs.append("M2M3")
+    if any(c == d for c in m3 for d in m4):
+        pairs.append("M3M4")
+    return pairs
+
+
+def summarize_capture(path: Path | str) -> CaptureSummary:
+    """Inspect a pcap and report EAPOL-Key messages, PMKIDs, ESSID and BSSIDs.
+
+    When a PMKID-bearing EAPOL-Key M1 is found, also extracts the PMKID value,
+    ANonce and station/AP MACs so the capture can be expressed as a hashcat
+    22000 PMKID line. Replay counters are collected to flag crackable 4-way
+    message pairs.
     """
     summary = CaptureSummary()
     # Per-ANonce M1/M3 counts, to flag handshake-message retransmission (the
     # KRACK pre-condition). ANonce lives at EAPOL-Key body [13:45] and is the
     # stable per-handshake identity across retransmissions.
     nonce_seen: dict[str, dict[str, int]] = {"M1": {}, "M3": {}}
+    # Replay counter (EAPOL-Key body [5:13]) per message, for pair validation.
+    rc_by_msg: dict[str, list[int]] = {}
     for frame in _iter_pcap_frames(Path(path).read_bytes()):
         summary.frames += 1
         body = _strip_radiotap(frame)
@@ -300,6 +339,8 @@ def summarize_capture(path: Path | str) -> CaptureSummary:
                     "ff:ff:ff:ff:ff:ff",
                 ):
                     summary.sta_mac = sta_mac
+            if summary.essid is None and body[0] in (0x80, 0x50):  # beacon / probe resp
+                summary.essid = _essid_from_beacon(body)
         key = _extract_eapol_key(frame)
         if key is None:
             continue
@@ -319,6 +360,8 @@ def summarize_capture(path: Path | str) -> CaptureSummary:
         if message is not None:
             summary.eapol_key_frames += 1
             summary.messages.append(message)
+            if message in ("M1", "M2", "M3", "M4") and len(key) >= 13:
+                rc_by_msg.setdefault(message, []).append(int.from_bytes(key[5:13], "big"))
             if message in ("M1", "M3"):
                 nonce = _eapol_key_nonce(key)
                 if nonce is not None:
@@ -326,6 +369,7 @@ def summarize_capture(path: Path | str) -> CaptureSummary:
                     counts[nonce] = counts.get(nonce, 0) + 1
     summary.retransmitted_m3 = sum(c - 1 for c in nonce_seen["M3"].values() if c > 1)
     summary.retransmitted_m1 = sum(c - 1 for c in nonce_seen["M1"].values() if c > 1)
+    summary.message_pairs = _message_pairs(rc_by_msg)
     return summary
 
 
