@@ -23,6 +23,12 @@ TOOL_INFO = {
         "feature": "free an interface for WPS (opt-in --free-interface)",
         "install": "apt install -y aircrack-ng",
     },
+    # Drives the WPS_REG / PIN workflow via a private control socket. Missing
+    # it disables WPS attacks, not the core tool.
+    "wpa_supplicant": {
+        "feature": "WPS attacks (WPS_REG / PIN) over a private control socket",
+        "install": "apt install -y wpasupplicant",
+    },
     # Optional accelerators — missing one disables a feature, not the core tool.
     "hcxpcapngtool": {"feature": "convert captures to hashcat 22000 format", "install": "apt install -y hcxtools"},
     "aircrack-ng": {"feature": "password cracking (raw .cap)", "install": "apt install -y aircrack-ng"},
