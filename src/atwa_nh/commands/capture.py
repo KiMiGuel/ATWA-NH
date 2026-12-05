@@ -103,6 +103,12 @@ def verify(args: argparse.Namespace) -> int:
             f"  bssids={','.join(sorted(summary.bssids)) or 'none'}  "
             f"handshake={'complete' if summary.handshake_complete else 'incomplete'}"
         )
+        if summary.krack_suspicious:
+            print(
+                f"  KRACK pre-condition: handshake-message retransmission "
+                f"(M3x{summary.retransmitted_m3}, M1x{summary.retransmitted_m1}) "
+                "— key-reinstallation precondition, NOT proof of an attack"
+            )
         if getattr(args, "hashcat", False):
             hc = summary.hashcat_16800()
             if hc:

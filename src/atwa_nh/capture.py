@@ -275,6 +275,10 @@ def summarize_capture(path: Path | str) -> CaptureSummary:
     hashcat mode 16800 (PMKID) line.
     """
     summary = CaptureSummary()
+    # Per-ANonce M1/M3 counts, to flag handshake-message retransmission (the
+    # KRACK pre-condition). ANonce lives at EAPOL-Key body [13:45] and is the
+    # stable per-handshake identity across retransmissions.
+    nonce_seen: dict[str, dict[str, int]] = {"M1": {}, "M3": {}}
     for frame in _iter_pcap_frames(Path(path).read_bytes()):
         summary.frames += 1
         body = _strip_radiotap(frame)
@@ -315,6 +319,13 @@ def summarize_capture(path: Path | str) -> CaptureSummary:
         if message is not None:
             summary.eapol_key_frames += 1
             summary.messages.append(message)
+            if message in ("M1", "M3"):
+                nonce = _eapol_key_nonce(key)
+                if nonce is not None:
+                    counts = nonce_seen[message]
+                    counts[nonce] = counts.get(nonce, 0) + 1
+    summary.retransmitted_m3 = sum(c - 1 for c in nonce_seen["M3"].values() if c > 1)
+    summary.retransmitted_m1 = sum(c - 1 for c in nonce_seen["M1"].values() if c > 1)
     return summary
 
 

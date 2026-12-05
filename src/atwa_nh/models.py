@@ -58,10 +58,19 @@ class CaptureSummary:
     sta_mac: str | None = None
     ap_nonce: str | None = None
     bssids: set[str] = field(default_factory=set)
+    # KRACK (CVE-2017-1307x) pre-condition: EAPOL-Key M3/M1 frames beyond the
+    # first that share one ANonce, i.e. handshake-message retransmissions. A
+    # pre-condition only, not proof: a lost M4 also makes an AP retransmit M3.
+    retransmitted_m3: int = 0
+    retransmitted_m1: int = 0
 
     @property
     def handshake_complete(self) -> bool:
         return {"M1", "M2", "M3", "M4"}.issubset(set(self.messages))
+
+    @property
+    def krack_suspicious(self) -> bool:
+        return self.retransmitted_m3 > 0 or self.retransmitted_m1 > 0
 
     @property
     def has_eapol(self) -> bool:
