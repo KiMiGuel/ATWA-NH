@@ -227,10 +227,14 @@ def extract_pmkid_from_key_data(key_data: bytes) -> bytes | None:
 
 
 def _eapol_key_nonce(body: bytes) -> str | None:
-    """ANonce from an EAPOL-Key M1/M3 frame (offset 17, 32 bytes), as hex."""
-    if len(body) < 49:
+    """ANonce from an EAPOL-Key M1/M3 frame, as hex.
+
+    From the Key Descriptor start: type(1) + key-info(2) + key-len(2) +
+    replay-counter(8) places the 32-byte Key Nonce at ``[13:45]``.
+    """
+    if len(body) < 45:
         return None
-    return body[17:49].hex()
+    return body[13:45].hex()
 
 
 def _classify_eapol_key(body: bytes, previous: str | None) -> tuple[str | None, bool]:
