@@ -35,7 +35,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
 
 # name -> (one-line help, longer description shown by `<command> --help`)
 _DESCRIPTIONS: dict[str, str] = {
-    "scan": "Passive monitor-mode scan with channel hopping. Without monitor mode, falls back to a managed 'iw dev scan'.",
+    "scan": "Passive monitor-mode scan with channel hopping. Auto-enables monitor mode on a capable adapter; use --managed to force a managed 'iw dev scan'.",
     "injection-test": "Send probe requests on the selected adapter and count replies. Delivery is reported honestly: syscall acceptance is not proof of over-the-air transmission.",
     "wps-recon": "List access points that advertise WPS. Uses the same scan paths as 'scan'.",
     "wps-attack": "Brute-force WPS PIN against a target AP. The supplicant engine temporarily "
@@ -289,6 +289,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--engine", choices=("supplicant", "inhouse"), default="supplicant",
         help="supplicant: drive wpa_supplicant WPS_REG (default, verified); "
              "inhouse: pure-Python monitor-mode transport (experimental)",
+    )
+    p.add_argument(
+        "--channel", type=_positive_int, metavar="N",
+        help="target channel; retunes the adapter for the in-house engine, "
+             "which does not tune itself",
     )
     p.add_argument(
         "--free-interface", action="store_true",

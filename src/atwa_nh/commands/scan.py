@@ -7,6 +7,7 @@ import time
 
 from ..display import format_ap_line, terminal_width
 from ..models import AccessPoint
+from ..radio import set_monitor
 from ..scan import (
     channels_for_band,
     parse_channel_range,
@@ -46,9 +47,34 @@ def _channels_from_args(args: argparse.Namespace) -> list[int] | None:
 
 def main(args: argparse.Namespace) -> int:
     cap = resolve_capability(args)
-    managed = getattr(args, "managed", False) or cap.current_mode != "monitor"
-    channels = None if managed else _channels_from_args(args)
     verbose = getattr(args, "verbose", 0)
+    managed = getattr(args, "managed", False)
+    if not managed and cap.current_mode != "monitor":
+        # The adapter resolve_capability picked is monitor-capable but is still
+        # in managed mode (the real AR9271 starting state). Enable monitor so the
+        # live 802.11 scan actually runs, instead of silently falling back to a
+        # managed `iw dev scan` that an unassociated card returns empty (bug #1).
+        # Fall back to managed only when monitor genuinely cannot be enabled.
+        if "monitor" in cap.modes:
+            try:
+                set_monitor(cap)
+                if verbose >= 1:
+                    print(
+                        f"[verbose] enabled monitor mode on {cap.iface}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+            except Exception as exc:  # driver/permission dependent
+                managed = True
+                print(
+                    f"note: could not enable monitor mode on {cap.iface} "
+                    f"({exc}); falling back to managed-mode scan",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        else:
+            managed = True
+    channels = None if managed else _channels_from_args(args)
     width = terminal_width()
 
     if managed:

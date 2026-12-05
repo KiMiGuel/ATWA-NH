@@ -130,6 +130,7 @@ def main(args: argparse.Namespace) -> int:
             "driver-dependent and unverified; crypto core is tested",
             file=sys.stderr,
         )
+        mode_ctx = nullcontext(cap)
     scope = f"{len(pins)} PIN(s)" if pins is not None else "keyspace"
     print(
         f"[info] attacking {args.bssid} on {cap.iface} ({scope}, {args.duration:.0f}s)",
@@ -141,6 +142,11 @@ def main(args: argparse.Namespace) -> int:
 
     try:
         with mode_ctx:
+            channel = getattr(args, "channel", None)
+            if engine == "inhouse" and channel is not None:
+                from .. import radio
+
+                radio.set_channel(cap, channel)
             result = run_wps_attack(
                 bssid=args.bssid,
                 src_mac=src_mac,

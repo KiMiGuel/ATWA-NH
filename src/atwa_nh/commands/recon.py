@@ -4,6 +4,7 @@ import argparse
 import sys
 
 from ..capture import _classify_eapol_key, _extract_eapol_key, _strip_radiotap
+from ..models import AccessPoint
 from ..scan import eapol_hunt as hunt_eapol
 from ..scan import scan_managed, scan_monitor, sort_by_signal
 from ..scan import wps_recon as filter_wps
@@ -31,7 +32,7 @@ def wps_recon(args: argparse.Namespace) -> int:
             )
         aps = [ap for ap in sort_by_signal(filter_wps(scan_managed(cap.iface))) if ap.wps == "enabled"]
     else:
-        seen: dict[str, object] = {}
+        seen: dict[str, AccessPoint] = {}
 
         def emit(ap) -> None:
             if ap.wps == "enabled":
@@ -92,7 +93,7 @@ def eapol_hunt(args: argparse.Namespace) -> int:
         else:
             sta = ap = "?"
         key = _extract_eapol_key(frame)
-        msg = "EAPOL"
+        msg: str | None = "EAPOL"
         pmkid = False
         if key is not None:
             msg, pmkid = _classify_eapol_key(key, None)

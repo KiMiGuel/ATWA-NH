@@ -3,8 +3,14 @@ from __future__ import annotations
 import re
 import subprocess
 from dataclasses import dataclass
+from typing import Any
 
 from .deps import check_deps
+
+# Per-PHY capability view: {"modes": set[str], "commands": set[str],
+# "bands": set[int]}. Values are heterogeneous sets, so set[Any] -- this
+# matches netlink.inventory()'s shape exactly so the two producers unify.
+_WiphyInfo = dict[str, set[Any]]
 
 IW = "/usr/sbin/iw"
 IP = "/usr/sbin/ip"
@@ -67,15 +73,16 @@ def _parse_dev(text: str) -> dict[str, tuple[str, str]]:
     return mapping
 
 
-def _parse_wiphys(text: str) -> dict[str, dict[str, object]]:
-    wiphys: dict[str, dict[str, object]] = {}
+def _parse_wiphys(text: str) -> dict[str, _WiphyInfo]:
+    wiphys: dict[str, _WiphyInfo] = {}
     current: str | None = None
     section: str | None = None
     for line in text.splitlines():
         phy_match = re.match(r"^Wiphy\s+(\S+)", line)
         if phy_match:
-            current = phy_match.group(1)
-            wiphys[current] = {"modes": set(), "commands": set(), "bands": set()}
+            phy_name = phy_match.group(1)
+            current = phy_name
+            wiphys[phy_name] = {"modes": set(), "commands": set(), "bands": set()}
             section = None
             continue
         if current is None:
@@ -96,29 +103,34 @@ def _parse_wiphys(text: str) -> dict[str, dict[str, object]]:
             continue
         item = line.strip()[2:].strip()
         if section == "modes":
-            wiphys[current]["modes"].add(item)  # type: ignore[union-attr]
+            wiphys[current]["modes"].add(item)
         elif section == "commands":
-            wiphys[current]["commands"].add(item)  # type: ignore[union-attr]
+            wiphys[current]["commands"].add(item)
         elif section == "bands":
             freq_match = re.match(r"(\d+)\.\d+\s*MHz", item)
             if freq_match:
                 freq = int(freq_match.group(1))
                 band = 2 if freq < 3000 else 5 if freq < 7000 else 6
-                wiphys[current]["bands"].add(band)  # type: ignore[union-attr]
+                wiphys[current]["bands"].add(band)
     return wiphys
 
 
 def _capability(
-    iface: str, phy: str, info: dict[str, object], current_mode: str
+    iface: str, phy: str, info: _WiphyInfo, current_mode: str
 ) -> Capability:
     modes = info["modes"]
     bands = info["bands"]
     commands = info["commands"]
     assert isinstance(modes, set) and isinstance(bands, set) and isinstance(commands, set)
-    return Capability(iface, phy, modes, bands, "frame" in commands, current_mode)
+    # Monitor-mode injection writes a radiotap frame to a raw AF_PACKET socket;
+    # it does not use the nl80211 'frame' command (that is mgmt-frame TX on
+    # managed/AP interfaces). ath9k_htc (AR9271) injects fine yet never lists
+    # 'frame', so monitor capability -- not 'frame' -- is the correct gate.
+    # Real proof stays empirical (injection-test sends and counts replies).
+    return Capability(iface, phy, modes, bands, "monitor" in modes, current_mode)
 
 
-def _inventory() -> tuple[dict[str, tuple[str, str]], dict[str, dict[str, object]]]:
+def _inventory() -> tuple[dict[str, tuple[str, str]], dict[str, _WiphyInfo]]:
     """Return the ``iw dev`` and ``iw list`` views of every wireless device."""
     if USE_NETLINK:
         try:
@@ -141,7 +153,7 @@ def _inventory() -> tuple[dict[str, tuple[str, str]], dict[str, dict[str, object
     return dev_info, wiphys
 
 
-def _empty_info() -> dict[str, set[str]]:
+def _empty_info() -> _WiphyInfo:
     return {"modes": set(), "commands": set(), "bands": set()}
 
 

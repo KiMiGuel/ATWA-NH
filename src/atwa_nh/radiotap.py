@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import dpkt
 from dpkt import radiotap
@@ -30,7 +31,7 @@ def parse_radiotap(raw: bytes) -> RadiotapInfo | None:
     # Hand dpkt only the radiotap header. If the 802.11 body is included, dpkt
     # tries to decode it too and rejects short/header-only fixtures.
     try:
-        rt = radiotap.Radiotap(raw[:length])
+        rt: Any = radiotap.Radiotap(raw[:length])
     except (dpkt.NeedData, dpkt.UnpackError, dpkt.Error, IndexError, ValueError):
         return None
 

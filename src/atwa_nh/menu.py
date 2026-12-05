@@ -306,15 +306,86 @@ def _pick_capture(
         )
 
 
+_BROADCAST = "ff:ff:ff:ff:ff:ff"
+
+
+def _discover_clients(
+    cap: Capability,
+    channel: int,
+    bssid: str,
+    stream: TextIO,
+    color: bool,
+    dwell: float = 8.0,
+) -> list[str]:
+    """Dwell on *channel* to find stations associated with *bssid*.
+
+    Target selection runs a channel-hopping scan that catches beacons but
+    rarely a station's data frames, so ``target.clients`` is usually empty.
+    A short single-channel sniff on the AP's own channel is where associated
+    stations actually show up.
+    """
+    print(
+        style(
+            f"no clients known -- sniffing ch {channel} for stations ({int(dwell)}s)...",
+            "muted",
+            enabled=color,
+        ),
+        file=stream,
+        flush=True,
+    )
+    try:
+        aps, _ = scan_monitor(cap, dwell, channels=[channel], hop=False)
+    except Exception as exc:
+        print(style(f"client sniff failed: {exc}", "warn", enabled=color), file=stream)
+        return []
+    for ap in aps:
+        if ap.bssid == bssid:
+            return sorted(ap.clients)
+    return []
+
+
+def _pick_client(
+    input_fn: Callable[[str], str],
+    stream: TextIO,
+    color: bool,
+    clients: list[str],
+) -> str:
+    """Offer a numbered station pick-list and return the chosen client MAC.
+
+    A number picks a discovered station; 'b' or an empty line is the broadcast
+    address; anything else is taken as a manually entered MAC.
+    """
+    if clients:
+        print(style("stations:", "muted", enabled=color), file=stream)
+        for index, mac in enumerate(clients, 1):
+            print(f"  {index}) {mac}", file=stream)
+    else:
+        print(style("no stations found", "muted", enabled=color), file=stream)
+    print(f"  b) broadcast ({_BROADCAST})", file=stream)
+    choice = _ask(input_fn, "choose [number/b/MAC]: ").strip()
+    if choice == "" or choice.lower() in ("b", "broadcast"):
+        return _BROADCAST
+    if choice.isdigit():
+        index = int(choice)
+        if 1 <= index <= len(clients):
+            return clients[index - 1]
+        print(
+            style(f"no station {index}; using broadcast", "warn", enabled=color),
+            file=stream,
+        )
+        return _BROADCAST
+    return choice  # typed MAC
+
+
 def _collect(
     name: str,
     input_fn: Callable[[str], str],
     stream: TextIO,
     color: bool,
-    iface: str,
+    cap: Capability,
     target: AccessPoint | None = None,
 ) -> list[str] | None:
-    argv = [name, "--iface", iface]
+    argv = [name, "--iface", cap.iface]
 
     if name == "verify-capture":
         path = _pick_capture(input_fn, stream, color)
@@ -333,55 +404,32 @@ def _collect(
         )
         argv += ["--duration", str(_DURATIONS[name])]
     elif name in ("handshake", "pmkid") and target is not None:
-        clients = sorted(target.clients)
-        if clients:
-            client_list = "  ".join(clients)
-            print(
-                style(
-                    f"known clients for {target.ssid or '<hidden>'} [{target.bssid}]: {client_list}",
-                    "muted",
-                    enabled=color,
-                ),
-                file=stream,
-            )
         answer = _ask(
             input_fn,
             "force re-association (deauth client to capture handshake)? [y/N]: ",
         ).lower()
         if answer in ("y", "yes"):
-            hint = clients[0] if clients else "ff:ff:ff:ff:ff:ff"
-            client = _ask(
-                input_fn,
-                f"client MAC to deauth [{hint}]: ",
-            ) or hint
+            clients = sorted(target.clients)
+            if not clients and target.channel is not None and cap.current_mode == "monitor":
+                clients = _discover_clients(cap, target.channel, target.bssid, stream, color)
+            client = _pick_client(input_fn, stream, color, clients)
             argv += ["--bssid", target.bssid, "--client", client]
         argv += ["--duration", str(_DURATIONS[name])]
     elif name == "deauth":
         hint = target.bssid if target is not None else None
         prompt = f"BSSID [{hint}]: " if hint else "BSSID: "
         bssid = _ask(input_fn, prompt) or hint or ""
-        clients = sorted(target.clients) if target is not None else []
-        if clients:
-            client_list = "  ".join(clients)
-            print(
-                style(
-                    f"known clients for {bssid or '<none>'}: {client_list}",
-                    "muted",
-                    enabled=color,
-                ),
-                file=stream,
-            )
-        client_hint = clients[0] if clients else "ff:ff:ff:ff:ff:ff"
-        client = _ask(
-            input_fn,
-            f"client MAC [{client_hint}]: ",
-        ) or client_hint
         if not bssid:
             print(
                 style("BSSID is required", "warn", enabled=color),
                 file=stream,
             )
             return None
+        clients = sorted(target.clients) if target is not None else []
+        channel = target.channel if target is not None else None
+        if not clients and channel is not None and cap.current_mode == "monitor":
+            clients = _discover_clients(cap, channel, bssid, stream, color)
+        client = _pick_client(input_fn, stream, color, clients)
         argv += ["--bssid", bssid, "--client", client, "--count", str(_DEAUTH_FRAMES)]
     else:
         argv += ["--duration", str(_DURATIONS[name])]
@@ -416,8 +464,14 @@ def _wps_menu(
             continue
         argv = [
             "wps-attack", "--iface", cap.iface, "--bssid", target.bssid,
-            "--duration", str(_WPS_ATTACK_DURATION), "--engine", engine,
+            "--duration", str(_WPS_ATTACK_DURATION),
         ]
+        # The in-house engine does not tune the adapter itself, so hand it the
+        # target channel; the supplicant engine tunes via wpa_supplicant and
+        # must not receive --channel. Keep --engine last.
+        if engine == "inhouse" and target.channel is not None:
+            argv += ["--channel", str(target.channel)]
+        argv += ["--engine", engine]
         try:
             cli.main(argv)
         except SystemExit:
@@ -473,7 +527,6 @@ def run_menu(
         return 0
     if selected is None:
         return 0
-    iface = selected.iface
     target: AccessPoint | None = None
     last_aps: list[AccessPoint] = []
 
@@ -487,7 +540,6 @@ def run_menu(
                 selected = select_interface(ask, stream, use_color)
                 if selected is None:
                     return 0
-                iface = selected.iface
                 target = None
                 last_aps.clear()
                 continue
@@ -548,7 +600,7 @@ def run_menu(
                     file=stream,
                 )
                 continue
-            argv = _collect(entry[1], ask, stream, use_color, iface, target)
+            argv = _collect(entry[1], ask, stream, use_color, selected, target)
             if argv is None:
                 continue
             try:

@@ -282,8 +282,8 @@ def sort_by_signal(aps) -> list[AccessPoint]:
     )
 
 
-CHANNELS_2G = (1, 6, 11, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13)
-CHANNELS_5G = (36, 44, 52, 60, 100, 108, 116, 124, 132, 140, 149, 157, 165)
+CHANNELS_2G: tuple[int, ...] = (1, 6, 11, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13)
+CHANNELS_5G: tuple[int, ...] = (36, 44, 52, 60, 100, 108, 116, 124, 132, 140, 149, 157, 165)
 MIN_CHANNEL_DWELL = 0.25
 
 _CHANNEL_RANGE_RE = re.compile(r"^(\d+)(?:-(\d+))?$")

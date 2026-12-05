@@ -358,7 +358,7 @@ def _capture_eapol(
                 sta = ":".join(f"{b:02x}" for b in body[4:10])
                 ap = ":".join(f"{b:02x}" for b in body[10:16])
                 key = _extract_eapol_key(raw)
-                msg = "?"
+                msg: str | None = "?"
                 if key is not None:
                     msg, _ = _classify_eapol_key(key, None)
                 print(
