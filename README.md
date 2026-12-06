@@ -3,202 +3,161 @@
   <img src="https://raw.githubusercontent.com/KiMiGuel/ATWA-NH/main/docs/assets/atwa-ng-logo.png" alt="ATWA-NG" width="110">
 </p>
 
-# ATWA-NH — ATWA-NG for NetHunter
+# ATWA-NH — ATWA-NG for NetHunter 📡
 
 [![PyPI](https://img.shields.io/pypi/v/atwa-nh.svg)](https://pypi.org/project/atwa-nh/)
 [![Python](https://img.shields.io/pypi/pyversions/atwa-nh.svg)](https://pypi.org/project/atwa-nh/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/KiMiGuel/ATWA-NH/actions/workflows/workflow.yml/badge.svg)](https://github.com/KiMiGuel/ATWA-NH/actions/workflows/workflow.yml)
 
-A lightweight, CLI-only port of [ATWA-NG](https://github.com/KiMiGuel/ATWA-NG)
-for Kali NetHunter. It runs inside the ARM64 Kali chroot from NetHunter
-Terminal, uses a detected monitor-capable USB adapter, and leaves Android Wi-Fi
-(`wlan0`) and its vendor supplicant untouched.
+Wi-Fi auditing from your phone. ATWA-NH is the **CLI-only** build of
+[ATWA-NG](https://github.com/KiMiGuel/ATWA-NG): it runs inside the ARM64 Kali
+chroot on NetHunter, drives a monitor-capable USB adapter, and **never touches**
+Android's own Wi-Fi (`wlan0`) or its vendor supplicant.
 
-No GUI. No password cracking. No vendored x86 binaries.
+⚡ The core is tiny — two pure-Python deps, no GUI. The heavy stuff (the full
+ATWA-NG scapy attack engine + handshake cracking) is an **opt-in extra**.
 
 > [!WARNING]
-> By default ATWA-NH refuses the conventional Android STA interface (`wlan0`)
-> and does not run `airmon-ng check kill`, `svc wifi disable`, or change the
-> global regulatory domain. `--allow-sta` overrides that protection, but the
-> interface must still support monitor mode.
+> `wlan0` (Android's Wi-Fi) is protected by default — ATWA-NH won't run
+> `airmon-ng check kill`, kill your connection, or touch the regulatory domain.
+> `--allow-sta` overrides the block, but the interface still has to do monitor mode.
 
-## Quick start
-
-**1. Install inside the Kali chroot**
+## 🚀 Install
 
 ```sh
-python3 -m pip install atwa-nh==1.1
+pip install atwa-nh
 ```
 
-Kali enforces PEP 668 (externally-managed environment). If `pip` refuses with
-`externally-managed-environment`, use one of:
+Kali is PEP 668 (externally-managed). If `pip` refuses, pick one:
 
 ```sh
-python3 -m pip install --break-system-packages atwa-nh==1.5   # system-wide
-# or
-python3 -m pip install --user atwa-nh==1.5                     # user site only
-# or
-python3 -m venv venv && venv/bin/pip install atwa-nh==1.5      # isolated venv
+pip install --break-system-packages atwa-nh          # system-wide
+pip install --user atwa-nh                            # user site
+python3 -m venv venv && venv/bin/pip install atwa-nh  # isolated venv
 ```
 
-This creates the `atwa-nh` command and installs `dpkt` (radiotap / 802.11
-decoding) and `pyroute2` (interface discovery and monitor-mode control over
-nl80211). Capture and injection use raw `AF_PACKET` sockets from the standard
-library; `iw`/`ip` remain as a fallback if pyroute2 is unavailable. To install
-from source instead:
+Core install pulls just `dpkt` + `pyroute2`. Want the active attacks (scapy
+floods, rogue AP, WPS-pixie, WEP…)? Grab the extra:
 
 ```sh
-git clone https://github.com/KiMiGuel/ATWA-NH.git
-cd ATWA-NH
-sh install.sh
+pip install 'atwa-nh[active]'      # scapy + crypto for the ng engine
 ```
 
-The source installer copies `atwa_nh` into the chroot's site-packages. It needs
-`dpkt` and `pyroute2` installed first and writes nothing to `/system` or
-`/sdcard`. Writing to system site-packages requires root — use `sudo sh
-install.sh` or `sh install.sh --user` for a user-site install.
-
-**2. Check it works**
+From source:
 
 ```sh
-atwa-nh --help
+git clone https://github.com/KiMiGuel/ATWA-NH.git && cd ATWA-NH && sh install.sh
 ```
 
-**3. Run it**
+## 🎛️ Run
 
 ```sh
-atwa-nh              # interface chooser, then numbered menu (needs a terminal)
-atwa-nh scan --iface wlan1
+atwa-nh                         # interactive menu
+atwa-nh scan --iface wlan1      # or fire one command directly
 ```
 
-On launch the menu first probes `iw dev` / `iw list` and shows an **interface
-selection** screen: every wireless adapter with its PHY, current mode and
-capabilities (monitor / injection / bands). Pick the number of your USB adapter
-and ATWA-NH brings it up in monitor mode before showing the eight commands.
-`a` toggles the protected STA interface, `r` rescans, `q` quits. Only adapters
-whose PHY supports monitor mode can be selected; the Android STA `wlan0` stays
-hidden until you press `a`.
+Launch it bare → you get an **interface chooser**: every adapter with its PHY,
+mode, bands and monitor/injection support. Pick your USB card and ATWA-NH flips it
+to monitor, then drops you into the menu. (`a` reveals the protected `wlan0`, `r`
+rescans, `q` quits — only monitor-capable PHYs are selectable.)
 
-The menu lists the eight commands, `i) Change interface` and `0) Exit`. Every
-command uses the adapter you picked at startup — there is no per-command
-`iface` prompt — and asks only for the values the command actually needs. Set
-`NO_COLOR` or pipe the output to get plain text.
+The menu is **airgeddon-style** — sectioned, with a live header (iface · mode ·
+band) and a sticky target:
 
-## NetHunter Custom Command
+```
+ 1) Interface & mode      2) Scan for targets
+ ── Capture & crack ──
+ 3) Capture      4) Verify a capture      5) Crack a capture
+ ── Attacks ──
+ 6) DoS          7) WPS      8) WEP        9) Rogue AP
+ ── Tools ──
+ i) Injection test   t) Re-pick target   x) Raw ng CLI   0) Exit
+```
 
-In the NetHunter app, add a **Custom Command** with the absolute module path —
-the app does not inherit the chroot's `PATH`:
+Scan once, pick a target, and its BSSID + channel autofill everywhere. Hit **t**
+to retarget from the last scan without rescanning. `NO_COLOR=1` (or piping) = plain
+text.
+
+## 🧰 Commands
+
+**Native** (lightweight, always available):
+
+| Command | What it does |
+|---|---|
+| `scan` | Discover access points |
+| `injection-test` | Prove the adapter really injects — counts real AP replies |
+| `wps-recon` | List WPS-enabled APs |
+| `wps-attack` | WPS PIN attack (drives `wpa_supplicant` as registrar) |
+| `eapol-hunt` | Collect EAPOL frames passively |
+| `handshake` | Capture a WPA 4-way handshake |
+| `pmkid` | Capture PMKIDs |
+| `deauth` | Inject deauth / disassoc frames |
+| `verify-capture` | Check a capture for a real handshake / PMKID |
+
+**ATWA-NG engine** (needs `[active]`) — `atwa-nh ng <sub>`:
+
+Active clientless PMKID, scapy floods (deauth / beacon / auth / **chaos**), WEP
+(ARP replay / PTW / Hirte), WPS (**pixie** / oneshot), the **omni** and **smart**
+attack chains, rogue-AP downgrade twins (WPA2 / OWE / **PMF-bypass**),
+**dragonblood** SAE pruning, and cracking (`crack` via John, `crack-cap` via
+aircrack). Full list: `atwa-nh ng --help`.
+
+### 🥷 Single-adapter evil twin
+Rogue-AP attacks check whether your radio can run **AP + monitor at the same
+time**. If it can, ATWA-NH spins up an `ap0` interface on the *same* card for the
+fake AP (and tears it down after) — **no second adapter needed**. If it can't, it
+asks you for one.
+
+## 📶 Adapters
+
+| Adapter | Status |
+|---|---|
+| AR9271 (`ath9k_htc`) | ✅ Reference — monitor + injection confirmed over the air |
+| MT7610U (`mt76`) | ✅ Dual-band, validated |
+| RTL8814AU | 🧪 Experimental — capability-probed at runtime |
+| RTL8811AU | ⛔ **Avoid** — scanning panics CFI-hardened Android kernels |
+
+Injection is gated on the PHY's **monitor capability** — *not* the nl80211 `frame`
+command (ath9k_htc injects fine without ever advertising it) — then **proven** by
+`injection-test`, which counts genuine over-the-air replies. Captures land in
+`/sdcard/nh_files/atwa-ng` when it exists, otherwise `~/.atwa-nh` in the chroot.
+
+## 📱 NetHunter custom command
+
+The NetHunter app doesn't inherit the chroot's `PATH`, so point it at the module
+(needs a system-site install):
 
 ```sh
 /usr/bin/python3 -m atwa_nh scan --iface wlan1
 ```
 
-`/usr/bin/python3` must be able to import `atwa_nh` (a system-site install). If
-you installed to user site (`--user`) or a venv, use the `atwa-nh` command
-directly instead, since it resolves `PATH` for you:
+Installed to `--user` or a venv? Just call `atwa-nh` directly — it resolves `PATH`
+for you. Full walkthrough: [docs/nethunter.md](docs/nethunter.md).
 
-```sh
-atwa-nh scan --iface wlan1
-```
+## 🔎 Good to know
 
-Replace `wlan1` with the adapter reported by the capability probe. See
-[docs/nethunter.md](docs/nethunter.md) for the full steps.
-
-## Commands
-
-| Command | What it does | Main options |
-|---|---|---|
-| `scan` | Discover access points | `--iface`, `--duration`, `--managed` |
-| `injection-test` | Send probe requests and count real replies | `--iface`, `--bssid`, `--count` |
-| `wps-recon` | Filter APs advertising WPS | `--iface`, `--duration`, `--managed` |
-| `eapol-hunt` | Collect EAPOL frames in monitor mode | `--iface`, `--duration` |
-| `handshake` | Capture EAPOL frames for a 4-way handshake | `--iface`, `--duration`, `--outfile` |
-| `pmkid` | Capture PMKID-bearing EAPOL frames | `--iface`, `--duration`, `--outfile` |
-| `deauth` | Inject disassociation frames | `--iface`, `--bssid`, `--client`, `--count` |
-| `verify-capture` | Check a capture for EAPOL traffic | `--file`, `--detail` |
-
-`atwa-nh --version` prints the installed version. Help follows ATWA-NG's
-two-column layout; `atwa-nh <command> --help` gives the full description and
-defaults of a single command. MAC addresses are validated, and non-positive
-durations/counts are rejected before any radio work starts.
-
-Exit status is meaningful: `0` success, `1` for "nothing found" (empty scan,
-no EAPOL frames, no PMKID, invalid capture) or a device/dependency failure, and
-`2` for invalid command-line usage. Set `ATWA_NH_DEBUG=1` to get a traceback
-instead of the one-line error.
-
-In the menu, `scan` and `wps-recon` print access points live while hopping the
-adapter's supported channels. There is no duration prompt: the scan runs up to
-60 seconds, and pressing **Enter** stops it early. ATWA-NH then lists the APs
-found so far, sorted by signal strength (strongest first) — pick one and its
-BSSID is prefilled for `deauth` and its channel is selected for `handshake` /
-`pmkid`. On a terminal the live view is redrawn in the same order.
-
-In the menu, `scan` and `wps-recon` print access points live while hopping the
-adapter's supported channels. There is no duration prompt: the scan runs up to
-60 seconds, and pressing **Enter** stops it early. ATWA-NH then lists the APs
-found so far, sorted by signal strength (strongest first) — the
-`target AP [1-N, q to skip]` prompt accepts any listed index (for example `11`),
-and an out-of-range value is rejected with a clear re-prompt. The chosen BSSID
-is prefilled for `deauth` and its channel is selected for `handshake` / `pmkid`.
-Press **t** in the main menu to pick another target from the last scan without
-rescanning. On a terminal the live view is redrawn in the same order.
-
-Run `atwa-nh --version` to print the installed release. With no arguments and
-no terminal attached, the CLI prints its help instead of an error.
-
-Every on-air command accepts `--iface` and `--allow-sta`. `verify-capture` only
-needs `--file`. Interface names vary
-between devices, so selection is based on the PHY's monitor capability, not a
-hardcoded name. The conventional STA name is protected by default;
-`--allow-sta` opts out deliberately. `scan` and `wps-recon` use
-`iw dev <iface> scan` automatically when the adapter is in managed mode, and
-`--managed` forces it.
-
-> [!NOTE]
-> `deauth` reports `verified=False` until delivery is confirmed by ACK counters,
-> TX status, or a second sniffer. The raw socket accepting a frame is not proof
-> of injection. `injection-test` is different: it counts probe responses from
-> real APs, so a non-zero reply count is genuine over-the-air evidence.
-
-`handshake`, `pmkid` and `verify-capture --detail` parse EAPOL-Key frames
-directly (M1-M4 classification and PMKID detection), so "valid" no longer means
-merely "the bytes `88 8e` appear somewhere". Captures are written with the
-correct radiotap linktype (DLT 127) and a numbered suffix instead of silently
-overwriting an existing file with the same timestamp.
-
-## Adapters
-
-| Adapter | Status |
-|---|---|
-| AR9271 (`ath9k_htc`) | Reference adapter — managed scan, monitor, `frame` TX status |
-| MT7610U (`mt76`) | Validated dual-band — managed scan, monitor, `frame` |
-| RTL8814AU | Experimental — capability-probed at runtime |
-| RTL8811AU | Retired — managed scan reboots the kernel |
-
-Injection is gated on the adapter's `frame` nl80211 command. Captures land in
-`/sdcard/nh_files/atwa-ng` when available, otherwise `$HOME/.atwa-nh` in the
-chroot.
+- **Exit codes:** `0` success · `1` nothing found / device or dep failure · `2` bad usage.
+- `ATWA_NH_DEBUG=1` → full traceback instead of the one-line error.
+- MAC addresses are validated and non-positive durations/counts rejected *before* any radio work starts.
+- `deauth` reports `verified=False` until an ACK / TX-status actually confirms delivery — a socket accepting a frame is **not** proof it went out.
 
 ## Tests
 
-Tests are developer-only and not included in end-user clones. To run them,
-clone the full dev tree and use:
+Developer-only, not shipped in release clones:
 
 ```sh
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/ -q
 ```
 
-The environment variable avoids a broken host-level `logfire` pytest plugin;
-it is not needed inside the clean chroot.
+(The env var sidesteps a broken host-level `logfire` pytest plugin; not needed in a clean chroot.)
 
 ## Provenance
 
-ATWA-NH is a separate, reduced port of ATWA-NG et.
-
-NetHunter is a Kali Linux project; the NetHunter logo is used to identify the
-platform. The ATWA-NG mark comes from the ATWA-NG project.
+ATWA-NH is the NetHunter-focused port of [ATWA-NG](https://github.com/KiMiGuel/ATWA-NG),
+with its scapy attack engine merged back in as of v3. NetHunter is a Kali Linux
+project; its logo identifies the platform. The ATWA-NG mark comes from the ATWA-NG
+project.
 
 ## License
 
