@@ -25,6 +25,17 @@ dependencies = [
   "pyroute2>=0.9",
 ]
 
+# The vendored ATWA-NG engine (src/atwa_nh/ng/, reached via `atwa-nh ng ...`)
+# needs scapy for frame injection/sniffing and RC4 for WEP. NH's stdlib core
+# runs without these; install with `pip install atwa-nh[active]` to enable the
+# NG attack suite.
+[project.optional-dependencies]
+active = [
+  "scapy>=2.5",
+  "cryptography>=42",
+  "pycryptodome>=3.20",
+]
+
 [project.scripts]
 atwa-nh = "atwa_nh.cli:main"
 
@@ -56,6 +67,7 @@ exclude = [
   ".venv/**",
   ".worktrees/**",
   "tools/anti_slop/**",
+  "src/atwa_nh/ng/**",
 ]
 
 [tool.anti-slop.rules]
@@ -79,6 +91,8 @@ require-safety-comment = "error"
 target-version = "py310"
 line-length = 100
 src = ["src", "tests"]
+# Vendored ATWA-NG engine: kept verbatim, not held to NH's lint rules.
+extend-exclude = ["src/atwa_nh/ng"]
 
 [tool.ruff.lint]
 # E4/E7/E9 (not E5 line-length — the formatter owns that), pyflakes, isort,
@@ -88,6 +102,8 @@ select = ["E4", "E7", "E9", "F", "I", "UP", "B", "RUF"]
 [tool.mypy]
 python_version = "3.10"
 files = ["src"]
+# Vendored ATWA-NG engine: kept verbatim, not type-checked under NH's config.
+exclude = "^src/atwa_nh/ng/"
 
 # dpkt and pyroute2 ship no type stubs / py.typed marker.
 [[tool.mypy.overrides]]
@@ -96,5 +112,7 @@ ignore_missing_imports = true
 
 [tool.pyright]
 include = ["src"]
+# Vendored ATWA-NG engine: kept verbatim, not analyzed under NH's config.
+exclude = ["src/atwa_nh/ng"]
 pythonVersion = "3.10"
 reportMissingTypeStubs = false

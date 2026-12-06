@@ -1,5 +1,48 @@
 # Changelog
 
+## [3.0] - 2026-12-05
+
+### Added
+- **ATWA-NG engine merged in.** The scapy-based active attack suite from
+  ATWA-NG is vendored as `atwa_nh.ng` and exposed as `atwa-nh ng <subcommand>`:
+  active clientless PMKID, deauth / flood / chaos DoS, WPS pixie / bruteforce /
+  oneshot, WEP (ARP replay / PTW / Hirte), WPA2 and OWE downgrade evil twins,
+  PMF-bypass forced reconnect, and the Dragonblood SAE side-channel. The heavy
+  dependencies (scapy, cryptography, pycryptodome) are an opt-in `active` extra;
+  the core tool stays dependency-light.
+- **Single-adapter evil twin.** Rogue-AP attacks detect whether the radio can
+  run AP + monitor concurrently (parsing the driver's advertised interface
+  combinations) and, when it can, create an `ap0` vif on the same PHY for
+  `hostapd` while the selected interface stays in monitor — no second adapter
+  required. Falls back to asking for a second adapter otherwise, and the vif is
+  torn down after the attack.
+
+### Changed
+- **Interactive menu rebuilt airgeddon-style.** Sectioned categories (Capture &
+  crack / Attacks / Tools), an interface·mode·band header, a persistent target
+  line, and an ASCII wordmark surface the full attack suite in place of the flat
+  single-list menu. The tagline spells the name out: *Airwave Takedown Wireless
+  Auditing · NetHunter*.
+
+### Notes — what is and isn't verified
+- **Verified:** full test suite (217) + ruff + mypy clean; `ng` dispatch, RC4
+  via the Cryptodome fallback, and over-air injection confirmed on a NetHunter
+  device (ath9k_htc).
+- **Not yet hardware-verified:** single-adapter evil twin depends on the
+  adapter's driver advertising an AP+monitor combination — confirm on the target
+  adapter before relying on it (it falls back to two adapters otherwise).
+
+## [1.8] - 2026-12-05
+
+### Fixed
+- Emit a correct hashcat 22000 PMKID line and validate the 4-way handshake
+  message pairs in `verify-capture`.
+- Read the EAPOL-Key ANonce from the correct body offset (`body[13:45]`).
+
+### Added
+- `verify-capture` flags the KRACK key-reinstallation precondition.
+- Report `wpa_supplicant` as a WPS-attack dependency.
+
 ## [1.7] - 2026-12-03
 
 ### Added

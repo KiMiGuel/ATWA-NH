@@ -31,6 +31,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "pmkid": ("atwa_nh.commands.capture:pmkid", "Capture PMKIDs"),
     "deauth": ("atwa_nh.commands.active:deauth", "Deauthenticate a station"),
     "verify-capture": ("atwa_nh.commands.capture:verify", "Verify a capture file"),
+    "ng": ("atwa_nh.commands.ng:main", "ATWA-NG engine: active PMKID, deauth/beacon/auth floods, WEP, WPS-pixie, omni, rogue-AP"),
 }
 
 # name -> (one-line help, longer description shown by `<command> --help`)
@@ -46,6 +47,7 @@ _DESCRIPTIONS: dict[str, str] = {
     "pmkid": "Capture EAPOL frames to a pcap under the resolved output directory. Use --outfile to choose an exact destination.",
     "deauth": "Send 802.11 disassociation frames to one client. Delivery is never claimed as verified without ACK/TX-status evidence.",
     "verify-capture": "Check that a pcap is well formed and contains EAPOL traffic. --detail also reports handshake message classes and PMKIDs.",
+    "ng": "Run a command from the vendored ATWA-NG scapy engine, e.g. 'atwa-nh ng pmkid <iface> <bssid> <client> --essid NAME', 'atwa-nh ng deauth ...', 'atwa-nh ng omni ...'. Run 'atwa-nh ng --help' for the full list. Needs the 'active' extra (scapy, cryptography, pycryptodome).",
 }
 
 _MAC_RE = re.compile(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\Z")
@@ -343,6 +345,15 @@ def build_parser() -> argparse.ArgumentParser:
     # the menu, which pass --iface/--allow-sta to every subcommand.
     _add_common(p, hidden=True)
 
+    # `ng` is a raw passthrough to the vendored ATWA-NG CLI; main() intercepts it
+    # before argparse runs (see there). This registration only lists it in
+    # `atwa-nh --help`; the REMAINDER captures the forwarded argv if ever reached.
+    p = command("ng", add_help=False)
+    p.add_argument(
+        "args", nargs=argparse.REMAINDER,
+        help="ATWA-NG subcommand and its arguments (run 'atwa-nh ng --help')",
+    )
+
     # argparse prints OPTIONS before COMMANDS, which buries the list users came
     # for. Parsing reads _actions, so reordering the help groups is harmless.
     if parser._action_groups and parser._action_groups[-1] is not parser._optionals:
@@ -381,6 +392,14 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+    # `ng` is a raw passthrough to the vendored ATWA-NG CLI. Intercept it before
+    # NH's argparse so flags like `--help` reach NG intact (argparse.REMAINDER
+    # drops a leading '-' token: bugs.python.org/issue17050). NG owns its own
+    # parsing, help, and error handling.
+    if requested[0] == "ng":
+        from .commands.ng import main as ng_main
+
+        return ng_main(argparse.Namespace(args=requested[1:]))
     args = build_parser().parse_args(requested)
     try:
         return _dispatch(args)

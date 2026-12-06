@@ -19,3 +19,6 @@ tools/
 tests/
 docs/superpowers/
 .anti-slop-baseline.json
+
+# Vendored aircrack-ng binaries: x86 only, GPL, target is ARM -- use system aircrack-ng
+src/atwa_nh/ng/bin/

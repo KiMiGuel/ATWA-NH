@@ -235,3 +235,104 @@ def restore_managed(cap: Capability) -> None:
 
 def set_channel(cap: Capability, channel: int) -> None:
     _run([IW, "dev", cap.iface, "set", "channel", str(channel)])
+
+
+def _interface_combinations(phy: str) -> str:
+    """Return the joined ``valid interface combinations`` block for a PHY.
+
+    ``iw phy <phy> info`` prints one ``*`` bullet per allowed combination, e.g.
+    ``* #{ AP } <= 1, #{ monitor } <= 1, total <= 2``. Bullets wrap across lines
+    (continuation lines carry more ``#{...}`` clauses or the ``total``/``#channels``
+    budget), so collect every line of the block and join them for parsing.
+    """
+    try:
+        out = _run([IW, "phy", phy, "info"])
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    block: list[str] = []
+    capturing = False
+    for line in out.splitlines():
+        if "valid interface combinations" in line:
+            capturing = True
+            continue
+        if not capturing:
+            continue
+        token = line.strip()
+        if not token:
+            continue
+        if token.startswith(("*", "#", "total")):
+            block.append(token)
+        else:
+            break
+    return " ".join(block)
+
+
+def _can_place(slots: list[list[Any]], needs: list[str]) -> bool:
+    """Assign each needed mode to a distinct slot that supports it (backtracking).
+
+    A ``slot`` is ``[modeset, remaining]``; one combination clause ``#{a,b} <= N``
+    contributes a slot whose ``modeset`` is ``{a, b}`` with ``remaining = N``.
+    """
+    if not needs:
+        return True
+    want = needs[0]
+    for slot in slots:
+        modeset, remaining = slot
+        if want in modeset and remaining > 0:
+            slot[1] -= 1
+            if _can_place(slots, needs[1:]):
+                return True
+            slot[1] += 1
+    return False
+
+
+def _combination_allows(text: str, modes: tuple[str, str]) -> bool:
+    """Whether one combination bullet can host both *modes* concurrently."""
+    for bullet in text.split("*"):
+        clauses = re.findall(r"#\{([^}]*)\}\s*<=\s*(\d+)", bullet)
+        if not clauses:
+            continue
+        total_match = re.search(r"total\s*<=\s*(\d+)", bullet)
+        total = int(total_match.group(1)) if total_match else sum(int(n) for _, n in clauses)
+        if total < 2:
+            continue
+        slots: list[list[Any]] = [
+            [{m.strip() for m in group.split(",")}, int(limit)]
+            for group, limit in clauses
+        ]
+        if _can_place(slots, list(modes)):
+            return True
+    return False
+
+
+def supports_ap_monitor(phy: str) -> bool:
+    """Whether *phy* advertises running an AP and a monitor interface at once.
+
+    This is the capability gate for single-adapter evil-twin: one radio serving
+    the rogue AP while a monitor vif on the same PHY deauths and captures. Drivers
+    that do not advertise the combination (e.g. the Unisoc internal chip, which
+    has no monitor mode at all) return ``False`` and the caller needs a 2nd adapter.
+    """
+    return _combination_allows(_interface_combinations(phy), ("AP", "monitor"))
+
+
+def add_ap_vif(phy: str, name: str = "ap0") -> str:
+    """Create an AP-type virtual interface on *phy*, bring it up, return its name.
+
+    Picks the first free ``ap<N>`` so a stale ``ap0`` from a prior run does not
+    collide. Pair every call with :func:`del_vif` once the attack ends.
+    """
+    existing = set(_parse_dev(_run([IW, "dev"])))
+    candidate = name
+    suffix = 0
+    while candidate in existing:
+        suffix += 1
+        candidate = f"ap{suffix}"
+    _run([IW, "phy", phy, "interface", "add", candidate, "type", "__ap"])
+    _run([IP, "link", "set", candidate, "up"])
+    return candidate
+
+
+def del_vif(name: str) -> None:
+    """Delete a virtual interface created by :func:`add_ap_vif`."""
+    _run([IW, "dev", name, "del"])
